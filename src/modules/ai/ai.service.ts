@@ -31,6 +31,7 @@ import {
   FILE_PROCESSING_TIMEOUT_MS,
   GeminiModel,
   GENERATE_TIMEOUT_MS,
+  MAX_LIST_NAME_LENGTH,
   RETRIES_PER_MODEL,
   RETRY_BASE_DELAY_MS,
   RETRY_MAX_DELAY_MS,
@@ -293,6 +294,8 @@ export class AiService {
 
   private async uploadListFiles(userLists: List[]): Promise<UploadedFile[]> {
     const uploadPromises = userLists.map(async (list) => {
+      const listName = this.sanitizeListName(list.name);
+
       try {
         let csvContent: string;
         try {
@@ -317,7 +320,7 @@ export class AiService {
         try {
           uploadResponse = await this.fileManager.uploadFile(tempFilePath, {
             mimeType: 'text/csv',
-            displayName: list.name,
+            displayName: listName,
           });
         } catch (error) {
           this.logger.error(
@@ -340,7 +343,7 @@ export class AiService {
 
         this.logger.debug(`Uploaded file to Gemini: ${list.name}`);
 
-        return { uri: file.uri, name: file.name, listName: list.name };
+        return { uri: file.uri, name: file.name, listName };
       } catch (error) {
         this.logger.error(
           `Failed to process file for list ${list.name}:`,
@@ -398,23 +401,37 @@ export class AiService {
   private buildSystemPromptWithFiles(userLists: List[]): string {
     const today = new Date().toISOString().split('T')[0];
 
+    const totalItems = userLists.reduce((sum, l) => sum + l.totalItems, 0);
+
     const listsContext =
       userLists.length > 0
         ? LISTS_CONTEXT_WITH_FILES.replace(
             '{{LISTS_COUNT}}',
             userLists.length.toString(),
-          ).replace(
-            '{{LISTS_NAMES}}',
-            userLists
-              .map((l) => `- "${l.name}" (${l.totalItems} items)`)
-              .join('\n'),
           )
+            .replace('{{TOTAL_ITEMS}}', totalItems.toString())
+            .replace('{{LISTS_NAMES}}', () =>
+              userLists
+                .map(
+                  (l) =>
+                    `- "${this.sanitizeListName(l.name)}" (${l.totalItems} items)`,
+                )
+                .join('\n'),
+            )
         : LISTS_CONTEXT_NO_FILES;
 
     return RECOMMENDATIONS_PROMPT.replace(
       '{{LISTS_CONTEXT}}',
-      listsContext,
+      () => listsContext,
     ).replace('{{CURRENT_DATE}}', today);
+  }
+
+  private sanitizeListName(name: string): string {
+    return name
+      .replace(/["\p{Cc}]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, MAX_LIST_NAME_LENGTH);
   }
 
   private addFilesToHistory(

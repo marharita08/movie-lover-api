@@ -19,3 +19,5 @@ export enum GeminiModel {
   FLASH = 'gemini-2.5-flash',
   FLASH_LITE = 'gemini-2.5-flash-lite',
 }
+
+export const MAX_LIST_NAME_LENGTH = 100;
