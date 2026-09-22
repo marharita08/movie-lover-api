@@ -12,6 +12,7 @@ import { jwtConfig } from 'src/config/jwt.config';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { Session } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { hashToken, isTokenHashMatch } from 'src/utils';
 
 import { JwtPayloadDto } from '../dto/jwt-payload.dto';
 
@@ -46,7 +47,7 @@ export class TokenService {
       expiresIn: this.config.refreshTtl as StringValue,
     });
 
-    session.refreshToken = refreshToken;
+    session.refreshToken = hashToken(refreshToken);
     await this.sessionService.save(session);
 
     return { accessToken, refreshToken };
@@ -90,7 +91,10 @@ export class TokenService {
         payload.sessionId as string,
       );
 
-      if (!session || token !== session.refreshToken) {
+      if (
+        !session?.refreshToken ||
+        !isTokenHashMatch(token, session.refreshToken)
+      ) {
         throw new UnauthorizedException(this.invalidTokenMessage);
       }
 

@@ -6,14 +6,23 @@ import {
   Headers,
   Ip,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Req,
   Res,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { CookieOptions, Request, Response } from 'express';
 
+import {
+  AUTH_THROTTLE,
+  OTP_SEND_THROTTLE,
+  OTP_VERIFY_THROTTLE,
+} from 'src/const/throttle-limits';
+
 import { GetUser, Public } from './decorators';
+import type { AuthUserDto } from './dto';
 import {
   ChangePasswordDto,
   ForgotPasswordDto,
@@ -35,6 +44,7 @@ const COOKIE_OPTIONS: CookieOptions = {
   sameSite: 'none',
   maxAge: COOKIE_EXPIRE_TIME,
 };
+const COOKIE_KEY = 'refreshToken';
 
 @Controller('auth')
 export class AuthController {
@@ -42,12 +52,14 @@ export class AuthController {
 
   @Post('signup')
   @Public()
+  @Throttle(AUTH_THROTTLE)
   async signup(@Body() signupDto: SignUpDto) {
     return this.authService.signUp(signupDto);
   }
 
   @Post('login')
   @Public()
+  @Throttle(AUTH_THROTTLE)
   async login(
     @Body() loginDto: LoginDto,
     @Headers('user-agent') userAgent: string,
@@ -60,13 +72,14 @@ export class AuthController {
       userAgent,
     );
 
-    response.cookie('refreshToken', refreshToken, COOKIE_OPTIONS);
+    response.cookie(COOKIE_KEY, refreshToken, COOKIE_OPTIONS);
 
     return rest;
   }
 
   @Post('verify-email')
   @Public()
+  @Throttle(OTP_VERIFY_THROTTLE)
   async verifyEmail(
     @Body() verifyEmailDto: VerifyEmailDto,
     @Headers('user-agent') userAgent: string,
@@ -76,14 +89,20 @@ export class AuthController {
     const { accessToken, refreshToken } =
       await this.authService.verifyEmailAndLogin(verifyEmailDto, ip, userAgent);
 
-    response.cookie('refreshToken', refreshToken, COOKIE_OPTIONS);
+    response.cookie(COOKIE_KEY, refreshToken, COOKIE_OPTIONS);
 
     return { accessToken };
   }
 
   @Delete('logout')
-  public logout(@Res({ passthrough: true }) res: Response): void {
-    res.cookie('refreshToken', '', {
+  @Public()
+  public async logout(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    await this.authService.logout((req.cookies.refreshToken as string) || '');
+
+    res.cookie(COOKIE_KEY, '', {
       ...COOKIE_OPTIONS,
       maxAge: 0,
     });
@@ -100,7 +119,7 @@ export class AuthController {
       refreshTokenFromCookie as string,
     );
 
-    res.cookie('refreshToken', refreshToken, COOKIE_OPTIONS);
+    res.cookie(COOKIE_KEY, refreshToken, COOKIE_OPTIONS);
 
     return { accessToken };
   }
@@ -112,6 +131,7 @@ export class AuthController {
 
   @Public()
   @Post('send-otp')
+  @Throttle(OTP_SEND_THROTTLE)
   public async sendOtp(@Body() sendOtpDto: SendOtpDto) {
     return this.authService.sendOtp(sendOtpDto);
   }
@@ -125,18 +145,23 @@ export class AuthController {
   }
 
   @Delete('user/:id')
-  public async deleteUser(@Param('id') id: string) {
-    return this.authService.deleteUser(id);
+  public async deleteUser(
+    @Param('id', ParseUUIDPipe) id: string,
+    @GetUser('id') currentUserId: string,
+  ) {
+    return this.authService.deleteUser(id, currentUserId);
   }
 
   @Post('forgot-password')
   @Public()
+  @Throttle(OTP_SEND_THROTTLE)
   public async forgotPassword(@Body() forgotPasswordDto: ForgotPasswordDto) {
     return this.authService.forgotPassword(forgotPasswordDto);
   }
 
   @Post('verify-reset-password')
   @Public()
+  @Throttle(OTP_VERIFY_THROTTLE)
   public async verifyResetPasswordOtp(
     @Body() verifyResetPasswordOtpDto: VerifyResetPasswordOtpDto,
   ) {
@@ -145,21 +170,22 @@ export class AuthController {
 
   @Public()
   @Post('reset-password')
+  @Throttle(OTP_VERIFY_THROTTLE)
   public async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
     return this.authService.resetPassword(resetPasswordDto);
   }
 
   @Post('change-password')
-  @Public()
   public async changePassword(
     @Body() changePasswordDto: ChangePasswordDto,
-    @GetUser('email') email: string,
+    @GetUser() user: AuthUserDto,
   ) {
-    return this.authService.changePassword(email, changePasswordDto);
+    return this.authService.changePassword(user, changePasswordDto);
   }
 
   @Post('google')
   @Public()
+  @Throttle(AUTH_THROTTLE)
   async googleLogin(
     @Body() dto: GoogleLoginDto,
     @Headers('user-agent') userAgent: string,
@@ -172,7 +198,7 @@ export class AuthController {
       userAgent,
     );
 
-    response.cookie('refreshToken', refreshToken, COOKIE_OPTIONS);
+    response.cookie(COOKIE_KEY, refreshToken, COOKIE_OPTIONS);
 
     return rest;
   }

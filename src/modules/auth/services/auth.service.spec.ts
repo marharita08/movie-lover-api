@@ -1,4 +1,8 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 
 import { TranslationKeys } from 'src/const/translations/keys';
@@ -36,6 +40,8 @@ const mockHashService = () => ({
 const mockSessionService = () => ({
   getOrCreate: jest.fn(),
   deleteAllSessions: jest.fn(),
+  deleteOtherSessions: jest.fn(),
+  delete: jest.fn(),
 });
 
 const mockTokenService = () => ({
@@ -345,25 +351,67 @@ describe('AuthService', () => {
     it('should delegate to userService.delete', async () => {
       userService.delete.mockResolvedValue(undefined);
 
-      await service.deleteUser('user-uuid');
+      await service.deleteUser('user-uuid', 'user-uuid');
 
       expect(userService.delete).toHaveBeenCalledWith('user-uuid');
+    });
+
+    it('should throw ForbiddenException when deleting another user', async () => {
+      await expect(
+        service.deleteUser('other-user-uuid', 'user-uuid'),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(userService.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('logout', () => {
+    it('should delete the session of a valid refresh token', async () => {
+      tokenService.verifyRefreshToken.mockResolvedValue(makeSession() as never);
+
+      await service.logout('refresh-token');
+
+      expect(tokenService.verifyRefreshToken).toHaveBeenCalledWith(
+        'refresh-token',
+      );
+      expect(sessionService.delete).toHaveBeenCalledWith('session-uuid');
+    });
+
+    it('should skip deletion when refresh token is empty', async () => {
+      await service.logout('');
+
+      expect(tokenService.verifyRefreshToken).not.toHaveBeenCalled();
+      expect(sessionService.delete).not.toHaveBeenCalled();
+    });
+
+    it('should not throw when refresh token is invalid', async () => {
+      tokenService.verifyRefreshToken.mockRejectedValue(
+        new UnauthorizedException(),
+      );
+
+      await expect(service.logout('bad-token')).resolves.toBeUndefined();
+
+      expect(sessionService.delete).not.toHaveBeenCalled();
     });
   });
 
   describe('forgotPassword', () => {
-    it('should throw if user is not found', async () => {
-      userService.getByEmailOrThrow.mockRejectedValue(new Error('Not found'));
+    it('should return the same message without sending email if user is not found', async () => {
+      userService.getByEmail.mockResolvedValue(null);
 
-      await expect(
-        service.forgotPassword({ email: 'test@example.com' }),
-      ).rejects.toThrow();
+      const result = await service.forgotPassword({
+        email: 'test@example.com',
+      });
 
+      expect(result).toEqual({
+        message: TranslationKeys.PASSWORD_RESET_EMAIL_SENT,
+      });
       expect(otpService.create).not.toHaveBeenCalled();
+      expect(emailService.sendEmail).not.toHaveBeenCalled();
     });
 
     it('should create otp, send email and return message', async () => {
-      userService.getByEmailOrThrow.mockResolvedValue(makeUser() as never);
+      userService.getByEmail.mockResolvedValue(makeUser() as never);
       otpService.create.mockResolvedValue(123456);
       emailService.sendEmail.mockResolvedValue(undefined);
 
@@ -438,21 +486,25 @@ describe('AuthService', () => {
   });
 
   describe('changePassword', () => {
-    it('should hash new password and update user', async () => {
+    it('should hash new password, update user by id and delete other sessions', async () => {
       const user = makeUser();
 
-      userService.getByEmailOrThrow.mockResolvedValue(user as never);
       hashService.hash.mockResolvedValue('new_hashed_password');
       userService.update.mockResolvedValue(user as never);
 
-      await service.changePassword('test@example.com', {
+      await service.changePassword(user.id, 'session-uuid', {
         password: 'new_password',
       });
 
+      expect(userService.getByEmailOrThrow).not.toHaveBeenCalled();
       expect(hashService.hash).toHaveBeenCalledWith('new_password');
       expect(userService.update).toHaveBeenCalledWith(user.id, {
         passwordHash: 'new_hashed_password',
       });
+      expect(sessionService.deleteOtherSessions).toHaveBeenCalledWith(
+        user.id,
+        'session-uuid',
+      );
     });
   });
 

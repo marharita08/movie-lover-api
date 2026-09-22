@@ -47,6 +47,25 @@ export class FileService {
     return file;
   }
 
+  async findOneForUser(id: string, userId: string): Promise<File> {
+    const file = await this.fileRepository.findOne({ where: { id, userId } });
+
+    if (!file) {
+      throw new NotFoundException(
+        this.i18n.t(TranslationKeys.ERROR_FILE_NOT_FOUND),
+      );
+    }
+
+    return file;
+  }
+
+  async deleteForUser(id: string, userId: string): Promise<void> {
+    const file = await this.findOneForUser(id, userId);
+
+    await this.storageService.deleteFile(file.key);
+    await this.fileRepository.remove(file);
+  }
+
   async delete(fileId: string): Promise<void> {
     const file = await this.fileRepository.findOne({ where: { id: fileId } });
 

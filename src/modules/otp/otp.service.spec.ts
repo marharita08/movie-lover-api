@@ -3,16 +3,34 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import { TranslationKeys } from 'src/const/translations/keys';
 import { Otp, OtpPurpose } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
 
 import { OtpService } from './otp.service';
+
+const mockUpdateQueryBuilder = () => {
+  const qb = {
+    update: jest.fn(),
+    set: jest.fn(),
+    where: jest.fn(),
+    returning: jest.fn(),
+    execute: jest.fn(),
+  };
+  qb.update.mockReturnValue(qb);
+  qb.set.mockReturnValue(qb);
+  qb.where.mockReturnValue(qb);
+  qb.returning.mockReturnValue(qb);
+  return qb;
+};
 
 const mockOtpRepository = () => ({
   findOne: jest.fn(),
   create: jest.fn(),
   save: jest.fn(),
   remove: jest.fn(),
+  delete: jest.fn(),
+  createQueryBuilder: jest.fn(),
 });
 
 const makeOtp = (overrides: Partial<Otp> = {}): Otp =>
@@ -127,11 +145,47 @@ describe('OtpService', () => {
       expect(otpRepository.findOne).toHaveBeenCalledWith({
         where: {
           email: 'test@example.com',
-          code: 1234,
           purpose: OtpPurpose.EMAIL_VERIFICATION,
         },
       });
       expect(otpRepository.remove).toHaveBeenCalledWith(otp);
+      expect(otpRepository.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it('should increment attempts and keep the OTP when the code is wrong', async () => {
+      const qb = mockUpdateQueryBuilder();
+      qb.execute.mockResolvedValue({ raw: [{ attempts: 1 }] });
+      otpRepository.findOne.mockResolvedValue(makeOtp());
+      otpRepository.createQueryBuilder.mockReturnValue(qb as never);
+
+      await expect(
+        service.verifyAndDelete(
+          'test@example.com',
+          9999,
+          OtpPurpose.EMAIL_VERIFICATION,
+        ),
+      ).rejects.toThrow(TranslationKeys.ERROR_OTP_INVALID_OR_EXPIRED);
+
+      expect(qb.where).toHaveBeenCalledWith('id = :id', { id: 'otp-uuid-1' });
+      expect(otpRepository.delete).not.toHaveBeenCalled();
+      expect(otpRepository.remove).not.toHaveBeenCalled();
+    });
+
+    it('should delete the OTP after the maximum number of wrong attempts', async () => {
+      const qb = mockUpdateQueryBuilder();
+      qb.execute.mockResolvedValue({ raw: [{ attempts: 5 }] });
+      otpRepository.findOne.mockResolvedValue(makeOtp());
+      otpRepository.createQueryBuilder.mockReturnValue(qb as never);
+
+      await expect(
+        service.verifyAndDelete(
+          'test@example.com',
+          9999,
+          OtpPurpose.EMAIL_VERIFICATION,
+        ),
+      ).rejects.toThrow(TranslationKeys.ERROR_OTP_TOO_MANY_ATTEMPTS);
+
+      expect(otpRepository.delete).toHaveBeenCalledWith({ id: 'otp-uuid-1' });
     });
 
     it.each([

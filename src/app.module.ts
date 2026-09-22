@@ -4,6 +4,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigType } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { I18nModule } from 'nestjs-i18n';
 
 import {
@@ -19,6 +20,7 @@ import {
 } from './config';
 import { Language } from './entities';
 import { envValidationSchema } from './config/env.validation';
+import { GLOBAL_THROTTLE_LIMIT } from './const/throttle-limits';
 import { AiModule } from './modules/ai/ai.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { AccessTokenGuard } from './modules/auth/guards';
@@ -61,6 +63,7 @@ import { TypeormModule } from './modules/typeorm/typeorm.module';
       }),
     }),
     ScheduleModule.forRoot(),
+    ThrottlerModule.forRoot([GLOBAL_THROTTLE_LIMIT]),
     I18nModule.forRoot({
       fallbackLanguage: Language.ENGLISH,
       loader: TsLoader,
@@ -79,6 +82,10 @@ import { TypeormModule } from './modules/typeorm/typeorm.module';
     TranslationModule,
   ],
   providers: [
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
     {
       provide: APP_GUARD,
       useClass: AccessTokenGuard,

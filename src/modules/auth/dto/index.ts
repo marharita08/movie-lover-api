@@ -1,3 +1,4 @@
+export * from './auth-user.dto';
 export * from './change-password.dto';
 export * from './forgot-password.dto';
 export * from './google-login.dto';

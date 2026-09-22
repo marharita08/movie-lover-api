@@ -145,6 +145,54 @@ describe('FileService', () => {
     });
   });
 
+  describe('findOneForUser', () => {
+    it('should return file owned by the user', async () => {
+      const file = makeFile();
+      fileRepository.findOne.mockResolvedValue(file);
+
+      const result = await service.findOneForUser('file-uuid', 'user-uuid');
+
+      expect(fileRepository.findOne).toHaveBeenCalledWith({
+        where: { id: 'file-uuid', userId: 'user-uuid' },
+      });
+      expect(result).toBe(file);
+    });
+
+    it('should throw NotFoundException if file belongs to another user', async () => {
+      fileRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.findOneForUser('file-uuid', 'other-user-uuid'),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('deleteForUser', () => {
+    it('should delete file owned by the user from storage and repo', async () => {
+      const file = makeFile();
+      fileRepository.findOne.mockResolvedValue(file);
+
+      await service.deleteForUser('file-uuid', 'user-uuid');
+
+      expect(fileRepository.findOne).toHaveBeenCalledWith({
+        where: { id: 'file-uuid', userId: 'user-uuid' },
+      });
+      expect(storageService.deleteFile).toHaveBeenCalledWith(file.key);
+      expect(fileRepository.remove).toHaveBeenCalledWith(file);
+    });
+
+    it('should throw NotFoundException and skip deletion if file belongs to another user', async () => {
+      fileRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.deleteForUser('file-uuid', 'other-user-uuid'),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(storageService.deleteFile).not.toHaveBeenCalled();
+      expect(fileRepository.remove).not.toHaveBeenCalled();
+    });
+  });
+
   describe('deleteByUserId', () => {
     it('should delete all files from storage and repo', async () => {
       const files = [

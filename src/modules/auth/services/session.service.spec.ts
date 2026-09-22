@@ -1,7 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 
 import { Session, User } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
@@ -192,6 +192,31 @@ describe('SessionService', () => {
 
       expect(sessionRepository.delete).toHaveBeenCalledWith({
         userId: 'user-uuid',
+      });
+    });
+  });
+
+  describe('deleteOtherSessions', () => {
+    it('should delete all user sessions except the current one', async () => {
+      sessionRepository.delete.mockResolvedValue({ affected: 2, raw: [] });
+
+      await service.deleteOtherSessions('user-uuid', 'session-uuid');
+
+      expect(sessionRepository.delete).toHaveBeenCalledWith({
+        userId: 'user-uuid',
+        id: Not('session-uuid'),
+      });
+    });
+  });
+
+  describe('delete', () => {
+    it('should delete session by id', async () => {
+      sessionRepository.delete.mockResolvedValue({ affected: 1, raw: [] });
+
+      await service.delete('session-uuid');
+
+      expect(sessionRepository.delete).toHaveBeenCalledWith({
+        id: 'session-uuid',
       });
     });
   });

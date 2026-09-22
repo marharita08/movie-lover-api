@@ -5,6 +5,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { jwtConfig } from 'src/config/jwt.config';
 import { Session } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { hashToken } from 'src/utils';
 
 import { SessionService } from './session.service';
 import { TokenService } from './token.service';
@@ -82,7 +83,7 @@ describe('TokenService', () => {
         { sessionId: session.id },
         { secret: 'jwt_refresh_secret', expiresIn: '15d' },
       );
-      expect(session.refreshToken).toBe('refresh-token');
+      expect(session.refreshToken).toBe(hashToken('refresh-token'));
       expect(sessionService.save).toHaveBeenCalledWith(session);
       expect(result).toEqual({
         accessToken: 'access-token',
@@ -134,7 +135,9 @@ describe('TokenService', () => {
 
   describe('verifyRefreshToken', () => {
     it('should return session if refresh token is valid and matches', async () => {
-      const session = makeSession({ refreshToken: 'refresh-token' });
+      const session = makeSession({
+        refreshToken: hashToken('refresh-token'),
+      });
 
       jwtService.verify.mockReturnValue({ sessionId: 'session-uuid' });
       sessionService.getById.mockResolvedValue(session);
@@ -168,7 +171,16 @@ describe('TokenService', () => {
         () => {
           jwtService.verify.mockReturnValue({ sessionId: 'session-uuid' });
           sessionService.getById.mockResolvedValue(
-            makeSession({ refreshToken: 'different-token' }),
+            makeSession({ refreshToken: hashToken('different-token') }),
+          );
+        },
+      ],
+      [
+        'session stores the refresh token in plaintext',
+        () => {
+          jwtService.verify.mockReturnValue({ sessionId: 'session-uuid' });
+          sessionService.getById.mockResolvedValue(
+            makeSession({ refreshToken: 'refresh-token' }),
           );
         },
       ],

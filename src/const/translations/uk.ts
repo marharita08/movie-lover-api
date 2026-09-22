@@ -43,6 +43,9 @@ export const uk: Record<TranslationKeys, string> = {
     'Будь ласка, зачекайте {seconds} секунд перед повторним надсиланням OTP',
   [TranslationKeys.ERROR_OTP_INVALID_OR_EXPIRED]:
     'OTP недійсний або прострочений',
+  [TranslationKeys.ERROR_OTP_TOO_MANY_ATTEMPTS]:
+    'Забагато невдалих спроб. Будь ласка, запросіть новий код',
+  [TranslationKeys.ERROR_ACCESS_DENIED]: 'Доступ заборонено',
   [TranslationKeys.ERROR_TOKEN_INVALID_OR_EXPIRED]:
     'Токен недійсний або прострочений',
   [TranslationKeys.ERROR_MOVIES_FETCH_FAILED]: 'Не вдалось отримати фільми',

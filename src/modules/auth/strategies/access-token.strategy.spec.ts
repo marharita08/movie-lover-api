@@ -68,7 +68,7 @@ describe('AccessTokenStrategy', () => {
       },
     );
 
-    it('should return user without private fields', async () => {
+    it('should return user without private fields together with sessionId', async () => {
       const mockUser = {
         id: 'user-uuid',
         email: 'test@example.com',
@@ -85,7 +85,7 @@ describe('AccessTokenStrategy', () => {
       const result = await strategy.validate({ sessionId: 'session-uuid' });
 
       expect(userService.excludePrivateFields).toHaveBeenCalledWith(mockUser);
-      expect(result).toEqual(excludedUser);
+      expect(result).toEqual({ ...excludedUser, sessionId: 'session-uuid' });
     });
   });
 });

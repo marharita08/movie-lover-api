@@ -4,12 +4,14 @@ import {
   Get,
   Param,
   ParseFilePipe,
+  ParseUUIDPipe,
   Post,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 
+import { MAX_UPLOAD_FILE_SIZE_BYTES } from 'src/const/max-upload-file-size';
 import { GetUser } from 'src/modules/auth/decorators';
 
 import { FileService } from './file.service';
@@ -20,7 +22,11 @@ export class FileController {
   constructor(private readonly fileService: FileService) {}
 
   @Post('upload')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_UPLOAD_FILE_SIZE_BYTES },
+    }),
+  )
   async upload(
     @UploadedFile(
       new ParseFilePipe({
@@ -34,12 +40,18 @@ export class FileController {
   }
 
   @Get(':id')
-  async findOne(@Param('id') id: string) {
-    return this.fileService.findOne(id);
+  async findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @GetUser('id') userId: string,
+  ) {
+    return this.fileService.findOneForUser(id, userId);
   }
 
   @Delete(':id')
-  async delete(@Param('id') id: string) {
-    return this.fileService.delete(id);
+  async delete(
+    @Param('id', ParseUUIDPipe) id: string,
+    @GetUser('id') userId: string,
+  ) {
+    return this.fileService.deleteForUser(id, userId);
   }
 }

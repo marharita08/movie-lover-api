@@ -43,6 +43,9 @@ What would you like to watch today?`,
   [TranslationKeys.ERROR_OTP_RESEND_WAIT]:
     'Please wait {seconds} seconds before resending OTP',
   [TranslationKeys.ERROR_OTP_INVALID_OR_EXPIRED]: 'Invalid or expired OTP',
+  [TranslationKeys.ERROR_OTP_TOO_MANY_ATTEMPTS]:
+    'Too many invalid attempts. Please request a new code',
+  [TranslationKeys.ERROR_ACCESS_DENIED]: 'Access denied',
   [TranslationKeys.ERROR_TOKEN_INVALID_OR_EXPIRED]: 'Invalid or expired token',
   [TranslationKeys.ERROR_MOVIES_FETCH_FAILED]: 'Failed to fetch movies',
   [TranslationKeys.ERROR_MOVIE_NOT_FOUND]: 'Movie not found',

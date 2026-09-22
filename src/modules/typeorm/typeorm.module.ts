@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { appConfig, databaseConfig } from 'src/config';
 import { NodeEnv } from 'src/config/node-env.enum';
+import { INVALID_WHERE_VALUES_BEHAVIOR } from 'src/const/invalid-where-values-behavior';
 import {
   ChatMessage,
   File,
@@ -47,6 +48,7 @@ import {
           MediaPerson,
         ],
         synchronize: app.nodeEnv === NodeEnv.DEVELOPMENT,
+        invalidWhereValuesBehavior: INVALID_WHERE_VALUES_BEHAVIOR,
       }),
     }),
   ],

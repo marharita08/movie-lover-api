@@ -16,7 +16,7 @@ import { AiService } from '../ai/ai.service';
 import { ListService } from '../list/list.service';
 import { UserDto } from '../user/dto';
 
-import { ChatHistoryQueryDto } from './dto';
+import { ChatHistoryQueryDto, SendMessageDto } from './dto';
 import { MediaSearchService } from './media-search.service';
 
 @Injectable()
@@ -32,7 +32,11 @@ export class ChatService {
     private readonly i18n: TranslationService,
   ) {}
 
-  async processUserMessage(user: UserDto, message: string) {
+  async processUserMessage(
+    user: UserDto,
+    messageDto: SendMessageDto,
+  ): Promise<ChatMessage> {
+    const { message } = messageDto;
     const userLists = await this.listService.findAll(
       { status: ListStatus.COMPLETED, page: 1, limit: 10 },
       user.id,
