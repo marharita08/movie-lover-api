@@ -33,23 +33,13 @@ export class MediaPersonService {
         throw new Error(`Person ${personData.id} not found`);
       }
 
-      const existingRelation = await this.mediaPersonRepository.findOne({
-        where: {
-          mediaItemId,
-          personId: person.id,
-          role,
-        },
-      });
-
-      if (!existingRelation) {
-        const mediaPerson = this.mediaPersonRepository.create({
-          mediaItemId,
-          personId: person.id,
-          role,
-        });
-
-        await this.mediaPersonRepository.save(mediaPerson);
-      }
+      await this.mediaPersonRepository
+        .createQueryBuilder()
+        .insert()
+        .into(MediaPerson)
+        .values({ mediaItemId, personId: person.id, role })
+        .orIgnore()
+        .execute();
     } catch (error) {
       this.logger.error(`Error saving person ${personData.id}:`, error);
     }

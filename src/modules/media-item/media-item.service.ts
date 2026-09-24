@@ -1,11 +1,21 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, In, Repository } from 'typeorm';
+import {
+  Between,
+  FindOptionsWhere,
+  In,
+  MoreThan,
+  QueryFailedError,
+  Repository,
+} from 'typeorm';
 
+import { CLEANUP_SAFETY_BUFFER_MS } from 'src/const/cleanup-safety-buffer';
+import { PG_UNIQUE_VIOLATION } from 'src/const/pg-error-codes';
 import { MediaItem, MediaType, PersonRole } from 'src/entities';
 import { MediaPersonService } from 'src/modules/media-person/media-person.service';
 import { TmdbService } from 'src/modules/tmdb/tmdb.service';
+import { forEachBatch } from 'src/utils';
 
 import { IMDBRow } from '../list/dto';
 
@@ -39,10 +49,13 @@ export class MediaItemService {
     this.logger.log('Starting cleanup of orphaned media items');
 
     try {
+      const cutoffDate = new Date(Date.now() - CLEANUP_SAFETY_BUFFER_MS);
+
       const orphanedMediaItems = await this.mediaItemRepository
         .createQueryBuilder('mediaItem')
         .leftJoin('mediaItem.listMediaItems', 'listMediaItem')
         .where('listMediaItem.id IS NULL')
+        .andWhere('mediaItem.createdAt < :cutoffDate', { cutoffDate })
         .getMany();
 
       this.logger.log(
@@ -69,11 +82,6 @@ export class MediaItemService {
   async updateHotTVShows() {
     this.logger.log('Updating HOT TV shows');
 
-    const BATCH_SIZE = 20;
-    let offset = 0;
-    let totalProcessed = 0;
-    let hasMore = true;
-
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -83,36 +91,14 @@ export class MediaItemService {
     const tomorrow = new Date(today);
     tomorrow.setDate(today.getDate() + 1);
 
-    while (hasMore) {
-      const shows = await this.mediaItemRepository.find({
-        where: {
-          type: MediaType.TV,
-          status: In(['Returning Series', 'In Production']),
-          nextEpisodeAirDate: Between(yesterday, tomorrow),
-        },
-        take: BATCH_SIZE,
-        skip: offset,
-        order: { id: 'ASC' },
-      });
-
-      if (shows.length === 0) {
-        hasMore = false;
-        break;
-      }
-
-      const updatePromises = shows.map((tvShow) =>
-        this.updateSingleShow(tvShow),
-      );
-
-      await Promise.all(updatePromises);
-
-      totalProcessed += shows.length;
-      offset += BATCH_SIZE;
-
-      if (shows.length < BATCH_SIZE) {
-        hasMore = false;
-      }
-    }
+    const totalProcessed = await this.forEachMediaItemBatch(
+      {
+        type: MediaType.TV,
+        status: In(['Returning Series', 'In Production']),
+        nextEpisodeAirDate: Between(yesterday, tomorrow),
+      },
+      (tvShow) => this.updateSingleShow(tvShow),
+    );
 
     this.logger.log(`Completed HOT update: ${totalProcessed}`);
   }
@@ -121,40 +107,13 @@ export class MediaItemService {
   async updatePlannedTVShows() {
     this.logger.log('Updating PLANNED TV shows');
 
-    const BATCH_SIZE = 20;
-    let offset = 0;
-    let totalProcessed = 0;
-    let hasMore = true;
-
-    while (hasMore) {
-      const shows = await this.mediaItemRepository.find({
-        where: {
-          type: MediaType.TV,
-          status: 'Planned',
-        },
-        take: BATCH_SIZE,
-        skip: offset,
-        order: { id: 'ASC' },
-      });
-
-      if (shows.length === 0) {
-        hasMore = false;
-        break;
-      }
-
-      const updatePromises = shows.map((tvShow) =>
-        this.updateSingleShow(tvShow),
-      );
-
-      await Promise.all(updatePromises);
-
-      totalProcessed += shows.length;
-      offset += BATCH_SIZE;
-
-      if (shows.length < BATCH_SIZE) {
-        hasMore = false;
-      }
-    }
+    const totalProcessed = await this.forEachMediaItemBatch(
+      {
+        type: MediaType.TV,
+        status: 'Planned',
+      },
+      (tvShow) => this.updateSingleShow(tvShow),
+    );
 
     this.logger.log(`Completed PLANNED update: ${totalProcessed}`);
   }
@@ -162,46 +121,13 @@ export class MediaItemService {
   private async updateActiveTVShows() {
     this.logger.log('Updating ACTIVE TV shows');
 
-    const BATCH_SIZE = 20;
-    let offset = 0;
-    let totalProcessed = 0;
-    let hasMore = true;
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const tomorrow = new Date(today);
-    tomorrow.setDate(today.getDate() + 1);
-
-    while (hasMore) {
-      const shows = await this.mediaItemRepository.find({
-        where: {
-          type: MediaType.TV,
-          status: In(['Returning Series', 'In Production']),
-        },
-        take: BATCH_SIZE,
-        skip: offset,
-        order: { id: 'ASC' },
-      });
-
-      if (shows.length === 0) {
-        hasMore = false;
-        break;
-      }
-
-      const updatePromises = shows.map((tvShow) =>
-        this.updateSingleShow(tvShow),
-      );
-
-      await Promise.all(updatePromises);
-
-      totalProcessed += shows.length;
-      offset += BATCH_SIZE;
-
-      if (shows.length < BATCH_SIZE) {
-        hasMore = false;
-      }
-    }
+    const totalProcessed = await this.forEachMediaItemBatch(
+      {
+        type: MediaType.TV,
+        status: In(['Returning Series', 'In Production']),
+      },
+      (tvShow) => this.updateSingleShow(tvShow),
+    );
 
     this.logger.log(`Completed ACTIVE update: ${totalProcessed}`);
   }
@@ -237,171 +163,194 @@ export class MediaItemService {
   private async updateActiveMovies() {
     this.logger.log('Updating active movies');
 
-    const BATCH_SIZE = 20;
-    let offset = 0;
-    let totalProcessed = 0;
-    let hasMore = true;
-
-    while (hasMore) {
-      const activeMovies = await this.mediaItemRepository.find({
-        where: {
-          type: MediaType.MOVIE,
-          status: In([
-            'Rumored',
-            'Planned',
-            'In Production',
-            'Post Production',
-          ]),
-        },
-        take: BATCH_SIZE,
-        skip: offset,
-        order: { id: 'ASC' },
-      });
-
-      if (activeMovies.length === 0) {
-        hasMore = false;
-        break;
-      }
-
-      this.logger.log(
-        `Processing batch: ${activeMovies.length} movies (offset: ${offset})`,
-      );
-
-      const updatePromises = activeMovies.map(async (movie) => {
-        try {
-          if (!movie.tmdbId) {
-            this.logger.warn(`Movie ${movie.id} has no TMDB ID, skipping`);
-            return;
-          }
-
-          const movieDetails = await this.tmdbService.movieDetails(
-            movie.tmdbId,
-          );
-
-          movie.status = movieDetails.status;
-          movie.lastSyncAt = new Date();
-
-          await this.mediaItemRepository.save(movie);
-
-          this.logger.log(
-            `Updated movie ${movie.title} (ID: ${movie.id}) - Status: ${movie.status}`,
-          );
-        } catch (error) {
-          this.logger.error(
-            `Error updating movie ${movie.id} (${movie.title}):`,
-            error,
-          );
-        }
-      });
-
-      await Promise.all(updatePromises);
-
-      totalProcessed += activeMovies.length;
-      offset += BATCH_SIZE;
-
-      if (activeMovies.length < BATCH_SIZE) {
-        hasMore = false;
-      }
-    }
+    const totalProcessed = await this.forEachMediaItemBatch(
+      {
+        type: MediaType.MOVIE,
+        status: In(['Rumored', 'Planned', 'In Production', 'Post Production']),
+      },
+      (movie) => this.updateSingleMovie(movie),
+    );
 
     this.logger.log(`Completed updating ${totalProcessed} movies`);
   }
 
+  private async updateSingleMovie(movie: MediaItem) {
+    try {
+      if (!movie.tmdbId) {
+        this.logger.warn(`Movie ${movie.id} has no TMDB ID, skipping`);
+        return;
+      }
+
+      const movieDetails = await this.tmdbService.movieDetails(movie.tmdbId);
+
+      movie.status = movieDetails.status;
+      movie.lastSyncAt = new Date();
+
+      await this.mediaItemRepository.save(movie);
+
+      this.logger.log(
+        `Updated movie ${movie.title} (ID: ${movie.id}) - Status: ${movie.status}`,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Error updating movie ${movie.id} (${movie.title}):`,
+        error,
+      );
+    }
+  }
+
+  private forEachMediaItemBatch(
+    where: FindOptionsWhere<MediaItem>,
+    handler: (mediaItem: MediaItem) => Promise<void>,
+  ): Promise<number> {
+    return forEachBatch(
+      (lastId, take) =>
+        this.mediaItemRepository.find({
+          where: { ...where, ...(lastId && { id: MoreThan(lastId) }) },
+          order: { id: 'ASC' },
+          take,
+        }),
+      async (batch) => {
+        await Promise.all(batch.map(handler));
+      },
+    );
+  }
+
   async getOrCreate(row: IMDBRow) {
-    let mediaItem = await this.mediaItemRepository.findOne({
+    const existingMediaItem = await this.mediaItemRepository.findOne({
       where: { imdbId: row.Const },
     });
 
-    if (!mediaItem) {
-      mediaItem = this.mediaItemRepository.create({
-        imdbId: row.Const,
-        title: row.Title,
-        type: this.parseMediaType(row['Title Type']),
-        genres: row.Genres ? row.Genres.split(',').map((g) => g.trim()) : [],
-        year: row.Year ? parseInt(row.Year) : null,
-        imdbRating: row['IMDb Rating'] ? parseFloat(row['IMDb Rating']) : null,
-        runtime: row['Runtime (mins)'] ? parseInt(row['Runtime (mins)']) : null,
-        lastSyncAt: new Date(),
-      });
+    if (existingMediaItem) {
+      return existingMediaItem;
+    }
 
-      const tmdbData = await this.tmdbService.findMediaByImdbId(row.Const);
+    const mediaItem = this.mediaItemRepository.create({
+      imdbId: row.Const,
+      title: row.Title,
+      type: this.parseMediaType(row['Title Type']),
+      genres: row.Genres ? row.Genres.split(',').map((g) => g.trim()) : [],
+      year: row.Year ? parseInt(row.Year) : null,
+      imdbRating: row['IMDb Rating'] ? parseFloat(row['IMDb Rating']) : null,
+      runtime: row['Runtime (mins)'] ? parseInt(row['Runtime (mins)']) : null,
+      lastSyncAt: new Date(),
+    });
 
-      if (tmdbData) {
-        mediaItem.type = tmdbData.type;
-        mediaItem.tmdbId = tmdbData.data.id;
-        mediaItem.posterPath = tmdbData.data.posterPath;
-        if (mediaItem.type === MediaType.MOVIE) {
-          try {
-            const movieDetails = await this.tmdbService.movieDetails(
-              tmdbData.data.id,
-            );
-            mediaItem.countries = movieDetails.productionCountries.map(
-              (country) => country.iso31661,
-            );
-            mediaItem.companies = movieDetails.productionCompanies.map(
-              (company) => company.name,
-            );
-            mediaItem.status = movieDetails.status;
-          } catch (error) {
-            this.logger.error(
-              `Error getting movie details for ${row.Const}:`,
-              error,
-            );
-          }
-        }
-        if (mediaItem.type === MediaType.TV) {
-          try {
-            const tvShowDetails = await this.tmdbService.getTVShowDetails(
-              tmdbData.data.id,
-            );
-            mediaItem.countries = tvShowDetails.productionCountries.map(
-              (country) => country.iso31661,
-            );
-            mediaItem.companies = tvShowDetails.productionCompanies.map(
-              (company) => company.name,
-            );
-            mediaItem.status = tvShowDetails.status;
-            mediaItem.numberOfEpisodes = tvShowDetails.numberOfEpisodes;
-            mediaItem.nextEpisodeAirDate = tvShowDetails.nextEpisodeToAir
-              ?.airDate
-              ? new Date(tvShowDetails.nextEpisodeToAir.airDate)
-              : null;
-          } catch (error) {
-            this.logger.error(
-              `Error getting TV show details for ${row.Const}:`,
-              error,
-            );
-          }
-        }
+    const tmdbData = await this.tmdbService.findMediaByImdbId(row.Const);
 
-        await this.mediaItemRepository.save(mediaItem);
+    if (!tmdbData) {
+      return (await this.saveOrGetExisting(mediaItem)).mediaItem;
+    }
 
-        const credits =
-          tmdbData.type === MediaType.MOVIE
-            ? await this.tmdbService.getMovieCredits(tmdbData.data.id)
-            : await this.tmdbService.getTVShowCredits(tmdbData.data.id);
-
-        if (credits) {
-          const directors = this.tmdbService.getDirectors(credits);
-          await this.mediaPersonService.saveAll(
-            mediaItem.id,
-            directors,
-            PersonRole.DIRECTOR,
-          );
-
-          const topActors = this.tmdbService.getTopActors(credits, 7);
-          await this.mediaPersonService.saveAll(
-            mediaItem.id,
-            topActors,
-            PersonRole.ACTOR,
-          );
-        }
-      } else {
-        await this.mediaItemRepository.save(mediaItem);
+    mediaItem.type = tmdbData.type;
+    mediaItem.tmdbId = tmdbData.data.id;
+    mediaItem.posterPath = tmdbData.data.posterPath;
+    if (mediaItem.type === MediaType.MOVIE) {
+      try {
+        const movieDetails = await this.tmdbService.movieDetails(
+          tmdbData.data.id,
+        );
+        mediaItem.countries = movieDetails.productionCountries.map(
+          (country) => country.iso31661,
+        );
+        mediaItem.companies = movieDetails.productionCompanies.map(
+          (company) => company.name,
+        );
+        mediaItem.status = movieDetails.status;
+      } catch (error) {
+        this.logger.error(
+          `Error getting movie details for ${row.Const}:`,
+          error,
+        );
+      }
+    }
+    if (mediaItem.type === MediaType.TV) {
+      try {
+        const tvShowDetails = await this.tmdbService.getTVShowDetails(
+          tmdbData.data.id,
+        );
+        mediaItem.countries = tvShowDetails.productionCountries.map(
+          (country) => country.iso31661,
+        );
+        mediaItem.companies = tvShowDetails.productionCompanies.map(
+          (company) => company.name,
+        );
+        mediaItem.status = tvShowDetails.status;
+        mediaItem.numberOfEpisodes = tvShowDetails.numberOfEpisodes;
+        mediaItem.nextEpisodeAirDate = tvShowDetails.nextEpisodeToAir?.airDate
+          ? new Date(tvShowDetails.nextEpisodeToAir.airDate)
+          : null;
+      } catch (error) {
+        this.logger.error(
+          `Error getting TV show details for ${row.Const}:`,
+          error,
+        );
       }
     }
 
-    return mediaItem;
+    const { mediaItem: savedMediaItem, isCreated } =
+      await this.saveOrGetExisting(mediaItem);
+
+    if (!isCreated) {
+      return savedMediaItem;
+    }
+
+    const credits =
+      tmdbData.type === MediaType.MOVIE
+        ? await this.tmdbService.getMovieCredits(tmdbData.data.id)
+        : await this.tmdbService.getTVShowCredits(tmdbData.data.id);
+
+    if (credits) {
+      const directors = this.tmdbService.getDirectors(credits);
+      await this.mediaPersonService.saveAll(
+        savedMediaItem.id,
+        directors,
+        PersonRole.DIRECTOR,
+      );
+
+      const topActors = this.tmdbService.getTopActors(credits, 7);
+      await this.mediaPersonService.saveAll(
+        savedMediaItem.id,
+        topActors,
+        PersonRole.ACTOR,
+      );
+    }
+
+    return savedMediaItem;
+  }
+
+  /** Saves `mediaItem`, or returns the already stored item with the same `imdbId` if it was inserted concurrently. */
+  private async saveOrGetExisting(
+    mediaItem: MediaItem,
+  ): Promise<{ mediaItem: MediaItem; isCreated: boolean }> {
+    try {
+      return {
+        mediaItem: await this.mediaItemRepository.save(mediaItem),
+        isCreated: true,
+      };
+    } catch (error) {
+      if (!this.isUniqueViolation(error)) {
+        throw error;
+      }
+
+      const existingMediaItem = await this.mediaItemRepository.findOne({
+        where: { imdbId: mediaItem.imdbId },
+      });
+
+      if (!existingMediaItem) {
+        throw error;
+      }
+
+      return { mediaItem: existingMediaItem, isCreated: false };
+    }
+  }
+
+  private isUniqueViolation(error: unknown): boolean {
+    return (
+      error instanceof QueryFailedError &&
+      (error.driverError as { code?: string } | undefined)?.code ===
+        PG_UNIQUE_VIOLATION
+    );
   }
 
   private parseMediaType(titleType?: string): MediaType {

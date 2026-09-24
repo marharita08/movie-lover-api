@@ -39,6 +39,7 @@ const makePerson = (overrides: Partial<Person> = {}): Person =>
 type MockQueryBuilder = {
   leftJoin: jest.Mock;
   where: jest.Mock;
+  andWhere: jest.Mock;
   getMany: jest.Mock;
 };
 
@@ -46,6 +47,7 @@ const mockQueryBuilder = (): MockQueryBuilder => {
   const qb: MockQueryBuilder = {
     leftJoin: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
     getMany: jest.fn().mockResolvedValue([]),
   };
   return qb;
@@ -148,6 +150,10 @@ describe('PersonService', () => {
         'mediaPerson',
       );
       expect(qb.where).toHaveBeenCalledWith('mediaPerson.id IS NULL');
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        'person.createdAt < :cutoffDate',
+        { cutoffDate: expect.any(Date) },
+      );
       expect(qb.getMany).toHaveBeenCalled();
       expect(personRepository.delete).toHaveBeenCalledWith([
         'orphan-1',

@@ -1,3 +1,4 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -15,7 +16,12 @@ import { TmdbModule } from 'src/modules/tmdb/tmdb.module';
 import { ListMediaItemModule } from '../list-media-item/list-media-item.module';
 
 import { ListController } from './list.controller';
+import { ListProcessor } from './list.processor';
 import { ListService } from './list.service';
+import {
+  LIST_PROCESSING_JOB_OPTIONS,
+  LIST_PROCESSING_QUEUE,
+} from './const/list-processing-queue';
 
 @Module({
   imports: [
@@ -30,9 +36,13 @@ import { ListService } from './list.service';
     TmdbModule,
     CsvParserModule,
     ListMediaItemModule,
+    BullModule.registerQueue({
+      name: LIST_PROCESSING_QUEUE,
+      defaultJobOptions: LIST_PROCESSING_JOB_OPTIONS,
+    }),
   ],
   controllers: [ListController],
-  providers: [ListService],
+  providers: [ListService, ListProcessor],
   exports: [ListService],
 })
 export class ListModule {}

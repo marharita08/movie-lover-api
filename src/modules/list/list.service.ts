@@ -1,13 +1,16 @@
+import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
+  OnApplicationBootstrap,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ILike, Repository } from 'typeorm';
+import { Queue, UnrecoverableError } from 'bullmq';
+import { ILike, MoreThan, Repository } from 'typeorm';
 
 import { TranslationKeys } from 'src/const/translations/keys';
 import {
@@ -21,7 +24,7 @@ import { CsvParserService } from 'src/modules/csv-parser/csv-parser.service';
 import { FileService } from 'src/modules/file/file.service';
 import { ListMediaItemService } from 'src/modules/list-media-item/list-media-item.service';
 import { TranslationService } from 'src/modules/translation/translation.service';
-import { getErrorMessage } from 'src/utils';
+import { forEachBatch, getErrorMessage } from 'src/utils';
 
 import { UserDto } from '../user/dto';
 
@@ -33,12 +36,19 @@ import {
   GetRatingStatsQueryDto,
   IMDBRow,
 } from './dto';
+import {
+  LIST_PROCESSING_JOB,
+  LIST_PROCESSING_QUEUE,
+  ListProcessingJobData,
+} from './const/list-processing-queue';
 
 @Injectable()
-export class ListService {
+export class ListService implements OnApplicationBootstrap {
   private readonly logger = new Logger(ListService.name);
 
   constructor(
+    @InjectQueue(LIST_PROCESSING_QUEUE)
+    private readonly listProcessingQueue: Queue<ListProcessingJobData>,
     @InjectRepository(List)
     private readonly listRepository: Repository<List>,
     @InjectRepository(ListMediaItem)
@@ -51,56 +61,59 @@ export class ListService {
     private readonly i18n: TranslationService,
   ) {}
 
+  async onApplicationBootstrap() {
+    const processingLists = await this.listRepository.find({
+      select: ['id'],
+      where: { status: ListStatus.PROCESSING },
+    });
+
+    if (processingLists.length === 0) {
+      return;
+    }
+
+    this.logger.log(
+      `Re-enqueueing ${processingLists.length} lists left in processing state`,
+    );
+
+    await Promise.all(
+      processingLists.map((list) => this.enqueueProcessing(list.id)),
+    );
+  }
+
   @Cron(CronExpression.EVERY_DAY_AT_4AM)
   async deleteFailedLists() {
     this.logger.log('Deleting failed lists');
 
-    const BATCH_SIZE = 20;
-    let offset = 0;
-    let totalProcessed = 0;
-    let hasMore = true;
+    const totalProcessed = await forEachBatch(
+      (lastId, take) =>
+        this.listRepository.find({
+          where: {
+            status: ListStatus.FAILED,
+            ...(lastId && { id: MoreThan(lastId) }),
+          },
+          order: { id: 'ASC' },
+          take,
+        }),
+      async (failedLists) => {
+        this.logger.log(`Processing batch: ${failedLists.length} failed lists`);
 
-    while (hasMore) {
-      const failedLists = await this.listRepository.find({
-        where: {
-          status: ListStatus.FAILED,
-        },
-        take: BATCH_SIZE,
-        skip: offset,
-      });
+        await Promise.all(
+          failedLists.map(async (list) => {
+            try {
+              await this.fileService.delete(list.fileId);
+              await this.listRepository.delete(list.id);
 
-      if (failedLists.length === 0) {
-        hasMore = false;
-        break;
-      }
-
-      this.logger.log(
-        `Processing batch: ${failedLists.length} failed lists (offset: ${offset})`,
-      );
-
-      const deletePromises = failedLists.map(async (list) => {
-        try {
-          await this.fileService.delete(list.fileId);
-          await this.listRepository.delete(list.id);
-
-          this.logger.log(`Deleted list ${list.name} (ID: ${list.id})`);
-        } catch (error) {
-          this.logger.error(
-            `Error deleting list ${list.id} (${list.name}):`,
-            error,
-          );
-        }
-      });
-
-      await Promise.all(deletePromises);
-
-      totalProcessed += failedLists.length;
-      offset += BATCH_SIZE;
-
-      if (failedLists.length < BATCH_SIZE) {
-        hasMore = false;
-      }
-    }
+              this.logger.log(`Deleted list ${list.name} (ID: ${list.id})`);
+            } catch (error) {
+              this.logger.error(
+                `Error deleting list ${list.id} (${list.name}):`,
+                error,
+              );
+            }
+          }),
+        );
+      },
+    );
 
     this.logger.log(`Completed deleting ${totalProcessed} failed lists`);
   }
@@ -121,7 +134,7 @@ export class ListService {
     });
 
     const savedList = await this.listRepository.save(list);
-    void this.processList(savedList);
+    await this.enqueueProcessing(savedList.id);
 
     return savedList;
   }
@@ -181,44 +194,74 @@ export class ListService {
     await this.listRepository.delete(list.id);
   }
 
-  private async processList(list: List): Promise<void> {
-    try {
-      const csvContent = await this.fileService.download(list.fileId);
-      const rows = await this.csvParserService.parseAndValidate(
-        csvContent,
-        IMDBRow,
+  async processList(listId: string): Promise<void> {
+    const list = await this.listRepository.findOne({ where: { id: listId } });
+
+    if (!list) {
+      this.logger.warn(`List ${listId} no longer exists, skipping processing`);
+      return;
+    }
+
+    await this.listMediaItemsRepository.delete({ listId });
+
+    const rows = await this.loadRows(list);
+    const mediaRows = rows.filter(
+      (row) => !row['Title Type']?.includes('Episode'),
+    );
+
+    await this.listRepository.update(listId, { totalItems: mediaRows.length });
+
+    const BATCH_SIZE = 10;
+    for (let i = 0; i < mediaRows.length; i += BATCH_SIZE) {
+      const batch = mediaRows.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        batch.map((row, index) =>
+          this.listMediaItemService.add(listId, row, i + index),
+        ),
       );
 
-      list.totalItems = rows.length;
-      await this.listRepository.save(list);
+      this.logger.log(
+        `Processed ${Math.min(i + BATCH_SIZE, mediaRows.length)}/${mediaRows.length} items`,
+      );
+    }
 
-      const BATCH_SIZE = 10;
-      for (let i = 0; i < rows.length; i += BATCH_SIZE) {
-        const batch = rows
-          .slice(i, i + BATCH_SIZE)
-          .filter((row) => !row['Title Type']?.includes('Episode'));
-        await Promise.all(
-          batch.map((row, index) =>
-            this.listMediaItemService.add(list.id, row, i + index),
-          ),
-        );
+    await this.listRepository.update(listId, {
+      status: ListStatus.COMPLETED,
+    });
 
-        this.logger.log(
-          `Processed ${Math.min(i + BATCH_SIZE, rows.length)}/${rows.length} items`,
-        );
+    this.logger.log(`List ${listId} processing completed`);
+  }
+
+  async markProcessingFailed(listId: string, errorMessage: string) {
+    this.logger.error(`List ${listId} processing failed: ${errorMessage}`);
+
+    await this.listRepository.update(listId, {
+      status: ListStatus.FAILED,
+      errorMessage,
+    });
+  }
+
+  private async enqueueProcessing(listId: string): Promise<void> {
+    await this.listProcessingQueue.add(
+      LIST_PROCESSING_JOB,
+      { listId },
+      { jobId: listId },
+    );
+  }
+
+  private async loadRows(list: List): Promise<IMDBRow[]> {
+    try {
+      const csvContent = await this.fileService.download(list.fileId);
+      return await this.csvParserService.parseAndValidate(csvContent, IMDBRow);
+    } catch (error) {
+      if (
+        error instanceof BadRequestException ||
+        error instanceof NotFoundException
+      ) {
+        throw new UnrecoverableError(getErrorMessage(error));
       }
 
-      list.status = ListStatus.COMPLETED;
-      await this.listRepository.save(list);
-
-      this.logger.log(`List ${list.id} processing completed`);
-    } catch (error) {
-      this.logger.error(`Error processing list ${list.id}:`, error);
-
-      await this.listRepository.update(list.id, {
-        status: ListStatus.FAILED,
-        errorMessage: getErrorMessage(error),
-      });
+      throw error;
     }
   }
 

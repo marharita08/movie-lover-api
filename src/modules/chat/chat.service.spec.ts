@@ -122,10 +122,9 @@ describe('ChatService', () => {
         mockMediaItem as never,
       );
 
-      await service.processUserMessage(
-        mockUser as never,
-        'Recommend me a movie',
-      );
+      await service.processUserMessage(mockUser as never, {
+        message: 'Recommend me a movie',
+      });
 
       expect(chatMessageRepository.create).toHaveBeenCalledWith({
         userId: mockUserId,
@@ -166,7 +165,7 @@ describe('ChatService', () => {
         recommendations: [],
       });
 
-      await service.processUserMessage(mockUser as never, 'Hi');
+      await service.processUserMessage(mockUser as never, { message: 'Hi' });
 
       expect(mediaSearchService.resolveMediaItem).not.toHaveBeenCalled();
 
@@ -210,7 +209,7 @@ describe('ChatService', () => {
         .mockResolvedValueOnce(mockMediaItem as never)
         .mockRejectedValueOnce(new Error('Not found'));
 
-      await service.processUserMessage(mockUser as never, 'Test');
+      await service.processUserMessage(mockUser as never, { message: 'Test' });
 
       expect(chatMessageRepository.save).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -244,7 +243,7 @@ describe('ChatService', () => {
         new Error('Not found'),
       );
 
-      await service.processUserMessage(mockUser as never, 'Test');
+      await service.processUserMessage(mockUser as never, { message: 'Test' });
 
       expect(chatMessageRepository.save).toHaveBeenLastCalledWith(
         expect.objectContaining({

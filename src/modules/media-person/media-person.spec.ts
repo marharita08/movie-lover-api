@@ -10,10 +10,23 @@ import { CastMemberDto } from '../tmdb/dto';
 
 import { MediaPersonService } from './media-person.service';
 
+const mockInsertQueryBuilder = () => {
+  const qb = {
+    insert: jest.fn(),
+    into: jest.fn(),
+    values: jest.fn(),
+    orIgnore: jest.fn(),
+    execute: jest.fn().mockResolvedValue({}),
+  };
+  qb.insert.mockReturnValue(qb);
+  qb.into.mockReturnValue(qb);
+  qb.values.mockReturnValue(qb);
+  qb.orIgnore.mockReturnValue(qb);
+  return qb;
+};
+
 const mockMediaPersonRepository = () => ({
-  findOne: jest.fn(),
-  create: jest.fn(),
-  save: jest.fn(),
+  createQueryBuilder: jest.fn(),
 });
 
 const mockTmdbService = () => ({
@@ -41,15 +54,6 @@ const makePerson = (overrides = {}) => ({
   name: 'Actor Name',
   ...overrides,
 });
-
-const makeMediaPerson = (overrides: Partial<MediaPerson> = {}): MediaPerson =>
-  ({
-    id: 'media-person-uuid',
-    mediaItemId: 'media-uuid',
-    personId: 'person-uuid',
-    role: PersonRole.ACTOR,
-    ...overrides,
-  }) as MediaPerson;
 
 describe('MediaPersonService', () => {
   let service: MediaPersonService;
@@ -79,15 +83,13 @@ describe('MediaPersonService', () => {
   afterEach(() => jest.clearAllMocks());
 
   describe('add', () => {
-    it('should fetch person info, create and save media person relation', async () => {
+    it('should fetch person info and insert relation ignoring duplicates', async () => {
       const personData = makePersonData();
       const person = makePerson();
-      const mediaPerson = makeMediaPerson();
+      const qb = mockInsertQueryBuilder();
 
       personService.getOrCreate.mockResolvedValue(person as never);
-      mediaPersonRepository.findOne.mockResolvedValue(null as never);
-      mediaPersonRepository.create.mockReturnValue(mediaPerson);
-      mediaPersonRepository.save.mockResolvedValue(mediaPerson);
+      mediaPersonRepository.createQueryBuilder.mockReturnValue(qb as never);
 
       await service.add('media-uuid', personData, PersonRole.ACTOR);
 
@@ -96,34 +98,14 @@ describe('MediaPersonService', () => {
         name: personData.name,
         profilePath: personData.profilePath,
       });
-      expect(mediaPersonRepository.findOne).toHaveBeenCalledWith({
-        where: {
-          mediaItemId: 'media-uuid',
-          personId: person.id,
-          role: PersonRole.ACTOR,
-        },
-      });
-      expect(mediaPersonRepository.create).toHaveBeenCalledWith({
+      expect(qb.into).toHaveBeenCalledWith(MediaPerson);
+      expect(qb.values).toHaveBeenCalledWith({
         mediaItemId: 'media-uuid',
         personId: person.id,
         role: PersonRole.ACTOR,
       });
-      expect(mediaPersonRepository.save).toHaveBeenCalledWith(mediaPerson);
-    });
-
-    it('should not save relation if it already exists', async () => {
-      const personData = makePersonData();
-      const person = makePerson();
-      const existingRelation = makeMediaPerson();
-
-      tmdbService.getPerson.mockResolvedValue(null as never);
-      personService.getOrCreate.mockResolvedValue(person as never);
-      mediaPersonRepository.findOne.mockResolvedValue(existingRelation);
-
-      await service.add('media-uuid', personData, PersonRole.ACTOR);
-
-      expect(mediaPersonRepository.create).not.toHaveBeenCalled();
-      expect(mediaPersonRepository.save).not.toHaveBeenCalled();
+      expect(qb.orIgnore).toHaveBeenCalled();
+      expect(qb.execute).toHaveBeenCalled();
     });
 
     it('should not throw if person is not found after getOrCreate', async () => {
@@ -135,8 +117,7 @@ describe('MediaPersonService', () => {
         service.add('media-uuid', personData, PersonRole.ACTOR),
       ).resolves.not.toThrow();
 
-      expect(mediaPersonRepository.findOne).not.toHaveBeenCalled();
-      expect(mediaPersonRepository.save).not.toHaveBeenCalled();
+      expect(mediaPersonRepository.createQueryBuilder).not.toHaveBeenCalled();
     });
 
     it('should not throw if an unexpected error occurs', async () => {

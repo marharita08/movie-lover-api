@@ -1,4 +1,5 @@
 import KeyvRedis from '@keyv/redis';
+import { BullModule } from '@nestjs/bullmq';
 import { CacheModule } from '@nestjs/cache-manager';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigType } from '@nestjs/config';
@@ -60,6 +61,12 @@ import { TypeormModule } from './modules/typeorm/typeorm.module';
       useFactory: (config: ConfigType<typeof redisConfig>) => ({
         stores: [new KeyvRedis(config.url)],
         ttl: config.cacheTtl,
+      }),
+    }),
+    BullModule.forRootAsync({
+      inject: [redisConfig.KEY],
+      useFactory: (config: ConfigType<typeof redisConfig>) => ({
+        connection: { host: config.host, port: config.port },
       }),
     }),
     ScheduleModule.forRoot(),

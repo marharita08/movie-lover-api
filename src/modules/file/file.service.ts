@@ -3,7 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
-import { CLEANUP_FILES_SAFETY_BUFFER_MS } from 'src/const/cleanup-files-safety-buffer';
+import { CLEANUP_SAFETY_BUFFER_MS } from 'src/const/cleanup-safety-buffer';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { File } from 'src/entities';
 import { StorageService } from 'src/modules/storage/storage.service';
@@ -110,7 +110,7 @@ export class FileService {
   async handleFilesWithoutListCleanup(): Promise<void> {
     this.logger.log('Starting cleanup of files not linked to any list...');
 
-    const cutoffDate = new Date(Date.now() - CLEANUP_FILES_SAFETY_BUFFER_MS);
+    const cutoffDate = new Date(Date.now() - CLEANUP_SAFETY_BUFFER_MS);
 
     const filesWithoutList = await this.fileRepository
       .createQueryBuilder('file')

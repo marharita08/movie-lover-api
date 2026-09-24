@@ -1,3 +1,4 @@
+import { getQueueToken } from '@nestjs/bullmq';
 import {
   BadRequestException,
   ForbiddenException,
@@ -5,7 +6,8 @@ import {
 } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { ILike } from 'typeorm';
+import { UnrecoverableError } from 'bullmq';
+import { ILike, MoreThan } from 'typeorm';
 
 import {
   List,
@@ -20,6 +22,10 @@ import { ListMediaItemService } from 'src/modules/list-media-item/list-media-ite
 import { TranslationService } from 'src/modules/translation/translation.service';
 
 import { ListService } from './list.service';
+import {
+  LIST_PROCESSING_JOB,
+  LIST_PROCESSING_QUEUE,
+} from './const/list-processing-queue';
 
 const mockListRepository = () => ({
   create: jest.fn(),
@@ -33,7 +39,12 @@ const mockListRepository = () => ({
   manager: { createQueryBuilder: jest.fn() },
 });
 
+const mockListProcessingQueue = () => ({
+  add: jest.fn(),
+});
+
 const mockListMediaItemsRepository = () => ({
+  delete: jest.fn(),
   createQueryBuilder: jest.fn(),
   manager: { createQueryBuilder: jest.fn() },
 });
@@ -105,8 +116,6 @@ const makeQueryBuilder = (rawResult: unknown = [], extraMethods = {}) => ({
   ...extraMethods,
 });
 
-const flushPromises = () => new Promise((resolve) => setImmediate(resolve));
-
 describe('ListService', () => {
   let service: ListService;
   let listRepository: ReturnType<typeof mockListRepository>;
@@ -115,6 +124,7 @@ describe('ListService', () => {
   let fileService: ReturnType<typeof mockFileService>;
   let csvParserService: ReturnType<typeof mockCsvParserService>;
   let listMediaItemService: ReturnType<typeof mockListMediaItemService>;
+  let listProcessingQueue: ReturnType<typeof mockListProcessingQueue>;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -136,6 +146,10 @@ describe('ListService', () => {
         { provide: FileService, useFactory: mockFileService },
         { provide: CsvParserService, useFactory: mockCsvParserService },
         { provide: ListMediaItemService, useFactory: mockListMediaItemService },
+        {
+          provide: getQueueToken(LIST_PROCESSING_QUEUE),
+          useFactory: mockListProcessingQueue,
+        },
       ],
     }).compile();
 
@@ -146,6 +160,7 @@ describe('ListService', () => {
     fileService = module.get(FileService);
     csvParserService = module.get(CsvParserService);
     listMediaItemService = module.get(ListMediaItemService);
+    listProcessingQueue = module.get(getQueueToken(LIST_PROCESSING_QUEUE));
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -177,13 +192,11 @@ describe('ListService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
-    it('should create list and return it immediately without waiting for processing', async () => {
+    it('should create list, enqueue processing job and return list', async () => {
       const list = makeList({ status: ListStatus.PROCESSING });
       fileService.findOne.mockResolvedValue(makeFile() as never);
       listRepository.create.mockReturnValue(list);
       listRepository.save.mockResolvedValue(list);
-      fileService.download.mockResolvedValue('csv content');
-      csvParserService.parseAndValidate.mockResolvedValue([]);
 
       const result = await service.create(
         { name: 'List', fileId: 'file-uuid' },
@@ -195,44 +208,71 @@ describe('ListService', () => {
         fileId: 'file-uuid',
         userId: 'user-uuid',
       });
+      expect(listProcessingQueue.add).toHaveBeenCalledWith(
+        LIST_PROCESSING_JOB,
+        { listId: list.id },
+        { jobId: list.id },
+      );
+      expect(fileService.download).not.toHaveBeenCalled();
       expect(result).toBe(list);
-      expect(result.status).toBe(ListStatus.PROCESSING);
+    });
+  });
+
+  describe('onApplicationBootstrap', () => {
+    it('should enqueue lists left in processing state', async () => {
+      listRepository.find.mockResolvedValue([
+        { id: 'list-1' },
+        { id: 'list-2' },
+      ] as never);
+
+      await service.onApplicationBootstrap();
+
+      expect(listRepository.find).toHaveBeenCalledWith({
+        select: ['id'],
+        where: { status: ListStatus.PROCESSING },
+      });
+      expect(listProcessingQueue.add).toHaveBeenCalledTimes(2);
+      expect(listProcessingQueue.add).toHaveBeenCalledWith(
+        LIST_PROCESSING_JOB,
+        { listId: 'list-2' },
+        { jobId: 'list-2' },
+      );
+    });
+
+    it('should not enqueue anything when no list is processing', async () => {
+      listRepository.find.mockResolvedValue([]);
+
+      await service.onApplicationBootstrap();
+
+      expect(listProcessingQueue.add).not.toHaveBeenCalled();
     });
   });
 
   describe('processList', () => {
-    const setupCreate = () => {
+    it('should reset list items, save totalItems without episodes and add each non-episode row', async () => {
       const list = makeList({ status: ListStatus.PROCESSING });
-      fileService.findOne.mockResolvedValue(makeFile() as never);
-      listRepository.create.mockReturnValue(list);
-      listRepository.save.mockResolvedValue(list);
-      return list;
-    };
-
-    it('should download csv, parse rows, save totalItems and call add for each non-episode row', async () => {
-      const list = setupCreate();
       const rows = [
         { Const: 'tt1', Title: 'Title 1', 'Title Type': 'Movie' },
         { Const: 'tt2', Title: 'Title 2', 'Title Type': 'tvEpisode' },
         { Const: 'tt3', Title: 'Title 3', 'Title Type': 'TV Series' },
       ];
+      listRepository.findOne.mockResolvedValue(list);
       fileService.download.mockResolvedValue('csv content');
       csvParserService.parseAndValidate.mockResolvedValue(rows as never);
-      listMediaItemService.add.mockResolvedValue(undefined);
 
-      await service.create(
-        { name: 'List', fileId: 'file-uuid' },
-        makeUser() as never,
-      );
-      await flushPromises();
+      await service.processList(list.id);
 
+      expect(listMediaItemsRepository.delete).toHaveBeenCalledWith({
+        listId: list.id,
+      });
       expect(fileService.download).toHaveBeenCalledWith(list.fileId);
       expect(csvParserService.parseAndValidate).toHaveBeenCalledWith(
         'csv content',
         expect.any(Function),
       );
-      expect(list.totalItems).toBe(3);
-      // tvEpisode filtered out, positions are indices within the filtered batch
+      expect(listRepository.update).toHaveBeenCalledWith(list.id, {
+        totalItems: 2,
+      });
       expect(listMediaItemService.add).toHaveBeenCalledTimes(2);
       expect(listMediaItemService.add).toHaveBeenCalledWith(
         list.id,
@@ -246,33 +286,57 @@ describe('ListService', () => {
       );
     });
 
-    it('should set list status to COMPLETED after processing', async () => {
-      setupCreate();
+    it('should set list status to COMPLETED via update after processing', async () => {
+      const list = makeList({ status: ListStatus.PROCESSING });
+      listRepository.findOne.mockResolvedValue(list);
       fileService.download.mockResolvedValue('csv content');
       csvParserService.parseAndValidate.mockResolvedValue([]);
 
-      await service.create(
-        { name: 'List', fileId: 'file-uuid' },
-        makeUser() as never,
-      );
-      await flushPromises();
+      await service.processList(list.id);
 
-      const lastSaveCall = listRepository.save.mock.calls.at(-1)?.[0] as List;
-      expect(lastSaveCall.status).toBe(ListStatus.COMPLETED);
+      expect(listRepository.update).toHaveBeenLastCalledWith(list.id, {
+        status: ListStatus.COMPLETED,
+      });
+      expect(listRepository.save).not.toHaveBeenCalled();
     });
 
-    it('should set status to FAILED if processing throws', async () => {
-      const list = setupCreate();
-      fileService.download.mockRejectedValue(new Error('Download failed'));
-      listRepository.update.mockResolvedValue(undefined as never);
+    it('should skip processing when list no longer exists', async () => {
+      listRepository.findOne.mockResolvedValue(null);
 
-      await service.create(
-        { name: 'List', fileId: 'file-uuid' },
-        makeUser() as never,
+      await service.processList('deleted-list');
+
+      expect(fileService.download).not.toHaveBeenCalled();
+      expect(listRepository.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['CSV is invalid', () => new BadRequestException('Validation failed')],
+      ['file is not found', () => new NotFoundException('File not found')],
+    ])('should throw UnrecoverableError when %s', async (_label, makeError) => {
+      listRepository.findOne.mockResolvedValue(makeList());
+      fileService.download.mockResolvedValue('csv content');
+      csvParserService.parseAndValidate.mockRejectedValue(makeError());
+
+      await expect(service.processList('list-uuid')).rejects.toThrow(
+        UnrecoverableError,
       );
-      await flushPromises();
+    });
 
-      expect(listRepository.update).toHaveBeenCalledWith(list.id, {
+    it('should rethrow transient errors for retry', async () => {
+      const error = new Error('GCS unavailable');
+      listRepository.findOne.mockResolvedValue(makeList());
+      fileService.download.mockRejectedValue(error);
+
+      await expect(service.processList('list-uuid')).rejects.toBe(error);
+      expect(listRepository.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('markProcessingFailed', () => {
+    it('should set status to FAILED with error message', async () => {
+      await service.markProcessingFailed('list-uuid', 'Download failed');
+
+      expect(listRepository.update).toHaveBeenCalledWith('list-uuid', {
         status: ListStatus.FAILED,
         errorMessage: 'Download failed',
       });
@@ -696,38 +760,36 @@ describe('ListService', () => {
   });
 
   describe('deleteFailedLists', () => {
-    it('should delete failed lists in batches and stop when batch is partial', async () => {
-      const batch1 = Array.from({ length: 20 }, (_, i) => ({
-        id: i + 1,
-        name: `List ${i + 1}`,
-        fileId: `file-${i + 1}`,
-        status: ListStatus.FAILED,
-      }));
-      const batch2 = Array.from({ length: 15 }, (_, i) => ({
-        id: i + 21,
-        name: `List ${i + 21}`,
-        fileId: `file-${i + 21}`,
+    const makeFailedLists = (count: number, startId = 1) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `list-${String(startId + i).padStart(3, '0')}`,
+        name: `List ${startId + i}`,
+        fileId: `file-${startId + i}`,
         status: ListStatus.FAILED,
       }));
 
+    it('should page through failed lists by id cursor', async () => {
+      const batch1 = makeFailedLists(20);
+      const batch2 = makeFailedLists(15, 21);
+
       listRepository.find
-        .mockResolvedValueOnce(batch1 as any)
-        .mockResolvedValueOnce(batch2 as any);
+        .mockResolvedValueOnce(batch1 as never)
+        .mockResolvedValueOnce(batch2 as never);
       fileService.delete.mockResolvedValue(undefined);
-      listRepository.delete.mockResolvedValue({} as any);
+      listRepository.delete.mockResolvedValue({} as never);
 
       await service.deleteFailedLists();
 
       expect(listRepository.find).toHaveBeenCalledTimes(2);
       expect(listRepository.find).toHaveBeenNthCalledWith(1, {
         where: { status: ListStatus.FAILED },
+        order: { id: 'ASC' },
         take: 20,
-        skip: 0,
       });
       expect(listRepository.find).toHaveBeenNthCalledWith(2, {
-        where: { status: ListStatus.FAILED },
+        where: { status: ListStatus.FAILED, id: MoreThan('list-020') },
+        order: { id: 'ASC' },
         take: 20,
-        skip: 20,
       });
       expect(fileService.delete).toHaveBeenCalledTimes(35);
       expect(listRepository.delete).toHaveBeenCalledTimes(35);
@@ -743,20 +805,13 @@ describe('ListService', () => {
     });
 
     it('should continue processing remaining lists if some deletions fail', async () => {
-      const failedLists = Array.from({ length: 5 }, (_, i) => ({
-        id: i + 1,
-        name: `List ${i + 1}`,
-        fileId: `file-${i + 1}`,
-        status: ListStatus.FAILED,
-      }));
-
-      listRepository.find.mockResolvedValueOnce(failedLists as any);
+      listRepository.find.mockResolvedValueOnce(makeFailedLists(5) as never);
       fileService.delete.mockImplementation((fileId: string) =>
         fileId === 'file-2'
           ? Promise.reject(new Error('fail'))
           : Promise.resolve(undefined),
       );
-      listRepository.delete.mockResolvedValue({} as any);
+      listRepository.delete.mockResolvedValue({} as never);
 
       await service.deleteFailedLists();
 

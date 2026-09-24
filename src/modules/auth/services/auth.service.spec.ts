@@ -15,6 +15,8 @@ import { TranslationService } from 'src/modules/translation/translation.service'
 import { UserService } from 'src/modules/user/user.service';
 import * as generateSessionIdUtil from 'src/utils/generate-session-id';
 
+import { AuthUserDto } from '../dto';
+
 import { AuthService } from './auth.service';
 import { GoogleAuthService } from './google-auth.service';
 import { SessionService } from './session.service';
@@ -492,9 +494,10 @@ describe('AuthService', () => {
       hashService.hash.mockResolvedValue('new_hashed_password');
       userService.update.mockResolvedValue(user as never);
 
-      await service.changePassword(user.id, 'session-uuid', {
-        password: 'new_password',
-      });
+      await service.changePassword(
+        { ...user, sessionId: 'session-uuid' } as unknown as AuthUserDto,
+        { password: 'new_password' },
+      );
 
       expect(userService.getByEmailOrThrow).not.toHaveBeenCalled();
       expect(hashService.hash).toHaveBeenCalledWith('new_password');

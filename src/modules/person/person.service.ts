@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import { CLEANUP_SAFETY_BUFFER_MS } from 'src/const/cleanup-safety-buffer';
 import { Person } from 'src/entities';
 
 import { GetOrCreatePersonDto } from './dto/get-or-create-person.dto';
@@ -25,6 +26,9 @@ export class PersonService {
         .createQueryBuilder('person')
         .leftJoin('person.mediaPerson', 'mediaPerson')
         .where('mediaPerson.id IS NULL')
+        .andWhere('person.createdAt < :cutoffDate', {
+          cutoffDate: new Date(Date.now() - CLEANUP_SAFETY_BUFFER_MS),
+        })
         .getMany();
 
       this.logger.log(

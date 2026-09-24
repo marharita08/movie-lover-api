@@ -1,6 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { DeleteResult, Repository, SelectQueryBuilder } from 'typeorm';
+import {
+  DeleteResult,
+  In,
+  MoreThan,
+  QueryFailedError,
+  Repository,
+  SelectQueryBuilder,
+} from 'typeorm';
 
 import { MediaItem, MediaType, PersonRole } from 'src/entities';
 import { MediaPersonService } from 'src/modules/media-person/media-person.service';
@@ -93,6 +100,7 @@ const makeCredits = () => ({
 type MockQueryBuilder = {
   leftJoin: jest.Mock;
   where: jest.Mock;
+  andWhere: jest.Mock;
   getMany: jest.Mock;
 };
 
@@ -100,6 +108,7 @@ const mockQueryBuilder = (): MockQueryBuilder => {
   const qb: MockQueryBuilder = {
     leftJoin: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
     getMany: jest.fn().mockResolvedValue([]),
   };
   return qb;
@@ -217,6 +226,44 @@ describe('MediaItemService', () => {
       expect(mediaItemRepository.save).toHaveBeenCalledWith(mediaItem);
       expect(tmdbService.getMovieCredits).not.toHaveBeenCalled();
       expect(result).toBe(mediaItem);
+    });
+
+    it('should return the concurrently created item and skip credits on unique violation', async () => {
+      const mediaItem = makeMediaItem();
+      const existingMediaItem = makeMediaItem({ id: 'existing-uuid' });
+      const uniqueViolation = new QueryFailedError('INSERT', [], {
+        code: '23505',
+      } as unknown as Error);
+
+      mediaItemRepository.findOne
+        .mockResolvedValueOnce(null as never)
+        .mockResolvedValueOnce(existingMediaItem as never);
+      mediaItemRepository.create.mockReturnValue(mediaItem);
+      tmdbService.findMediaByImdbId.mockResolvedValue(
+        makeTmdbData(MediaType.MOVIE) as never,
+      );
+      tmdbService.movieDetails.mockResolvedValue(makeMovieDetails() as never);
+      mediaItemRepository.save.mockRejectedValue(uniqueViolation);
+
+      const result = await service.getOrCreate(makeImdbRow());
+
+      expect(result).toBe(existingMediaItem);
+      expect(mediaItemRepository.findOne).toHaveBeenLastCalledWith({
+        where: { imdbId: mediaItem.imdbId },
+      });
+      expect(tmdbService.getMovieCredits).not.toHaveBeenCalled();
+      expect(mediaPersonService.saveAll).not.toHaveBeenCalled();
+    });
+
+    it('should rethrow save errors other than unique violation', async () => {
+      const error = new Error('connection lost');
+
+      mediaItemRepository.findOne.mockResolvedValue(null as never);
+      mediaItemRepository.create.mockReturnValue(makeMediaItem());
+      tmdbService.findMediaByImdbId.mockResolvedValue(null);
+      mediaItemRepository.save.mockRejectedValue(error);
+
+      await expect(service.getOrCreate(makeImdbRow())).rejects.toBe(error);
     });
 
     it('should enrich media item with tmdb data for movie and save credits', async () => {
@@ -664,6 +711,44 @@ describe('MediaItemService', () => {
     });
   });
 
+  describe('updateHotTVShows', () => {
+    it('should page through shows by id cursor', async () => {
+      const batch1 = Array.from({ length: 20 }, (_, i) =>
+        makeMediaItem({
+          id: `show-${String(i + 1).padStart(3, '0')}`,
+          type: MediaType.TV,
+          tmdbId: null,
+        }),
+      );
+      const batch2 = [
+        makeMediaItem({ id: 'show-021', type: MediaType.TV, tmdbId: null }),
+      ];
+
+      mediaItemRepository.find
+        .mockResolvedValueOnce(batch1)
+        .mockResolvedValueOnce(batch2);
+
+      await service.updateHotTVShows();
+
+      expect(mediaItemRepository.find).toHaveBeenCalledTimes(2);
+      expect(mediaItemRepository.find).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          where: expect.objectContaining({
+            type: MediaType.TV,
+            status: In(['Returning Series', 'In Production']),
+            id: MoreThan('show-020'),
+          }),
+          order: { id: 'ASC' },
+          take: 20,
+        }),
+      );
+      expect(mediaItemRepository.find.mock.calls[0][0]).not.toHaveProperty(
+        'skip',
+      );
+    });
+  });
+
   describe('cleanupOrphanedMediaItems', () => {
     it('should find and delete orphaned media items', async () => {
       const orphan1 = makeMediaItem({
@@ -693,6 +778,10 @@ describe('MediaItemService', () => {
         'listMediaItem',
       );
       expect(qb.where).toHaveBeenCalledWith('listMediaItem.id IS NULL');
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        'mediaItem.createdAt < :cutoffDate',
+        { cutoffDate: expect.any(Date) },
+      );
       expect(qb.getMany).toHaveBeenCalled();
       expect(mediaItemRepository.delete).toHaveBeenCalledWith([
         'orphan-1',
