@@ -1,0 +1,37 @@
+import { MediaType } from 'src/entities';
+
+import {
+  DimensionStat,
+  ListBreakdown,
+  RatedTitle,
+  RatingSummary,
+} from './library-stats';
+
+export interface LibraryItem {
+  tmdbId: number | null;
+  title: string;
+  type: MediaType;
+  year: number | null;
+  genres: string[];
+  originalLanguage: string | null;
+  collectionName: string | null;
+  imdbRating: number | null;
+  userRating: number | null;
+  dateRated: string | null;
+  lists: string[];
+}
+
+export interface LibraryProfile {
+  summary: RatingSummary;
+  lists: ListBreakdown[];
+  genres: DimensionStat[];
+  directors: DimensionStat[];
+  actors: DimensionStat[];
+  countries: DimensionStat[];
+  decades: DimensionStat[];
+  languages: DimensionStat[];
+  keywords: DimensionStat[];
+  topRated: RatedTitle[];
+  lowestRated: RatedTitle[];
+  recentlyRated: RatedTitle[];
+}

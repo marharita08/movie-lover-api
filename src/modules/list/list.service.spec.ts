@@ -9,13 +9,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { UnrecoverableError } from 'bullmq';
 import { ILike, MoreThan } from 'typeorm';
 
-import {
-  List,
-  ListMediaItem,
-  ListStatus,
-  MediaPerson,
-  MediaType,
-} from 'src/entities';
+import { List, ListMediaItem, ListStatus } from 'src/entities';
 import { CsvParserService } from 'src/modules/csv-parser/csv-parser.service';
 import { FileService } from 'src/modules/file/file.service';
 import { ListMediaItemService } from 'src/modules/list-media-item/list-media-item.service';
@@ -35,8 +29,6 @@ const mockListRepository = () => ({
   findAndCount: jest.fn(),
   delete: jest.fn(),
   update: jest.fn(),
-  createQueryBuilder: jest.fn(),
-  manager: { createQueryBuilder: jest.fn() },
 });
 
 const mockListProcessingQueue = () => ({
@@ -45,13 +37,6 @@ const mockListProcessingQueue = () => ({
 
 const mockListMediaItemsRepository = () => ({
   delete: jest.fn(),
-  createQueryBuilder: jest.fn(),
-  manager: { createQueryBuilder: jest.fn() },
-});
-
-const mockMediaPersonsRepository = () => ({
-  createQueryBuilder: jest.fn(),
-  manager: { createQueryBuilder: jest.fn() },
 });
 
 const mockFileService = () => ({
@@ -93,34 +78,10 @@ const makeUser = (overrides = {}) => ({
   ...overrides,
 });
 
-const makeQueryBuilder = (rawResult: unknown = [], extraMethods = {}) => ({
-  innerJoin: jest.fn().mockReturnThis(),
-  select: jest.fn().mockReturnThis(),
-  addSelect: jest.fn().mockReturnThis(),
-  where: jest.fn().mockReturnThis(),
-  andWhere: jest.fn().mockReturnThis(),
-  groupBy: jest.fn().mockReturnThis(),
-  addGroupBy: jest.fn().mockReturnThis(),
-  orderBy: jest.fn().mockReturnThis(),
-  addOrderBy: jest.fn().mockReturnThis(),
-  limit: jest.fn().mockReturnThis(),
-  offset: jest.fn().mockReturnThis(),
-  getRawMany: jest.fn().mockResolvedValue(rawResult),
-  getRawOne: jest.fn().mockResolvedValue(rawResult),
-  getCount: jest.fn().mockResolvedValue(0),
-  setParameter: jest.fn().mockReturnThis(),
-  setParameters: jest.fn().mockReturnThis(),
-  getQuery: jest.fn().mockReturnValue('mock-query'),
-  getParameters: jest.fn().mockReturnValue({}),
-  from: jest.fn().mockReturnThis(),
-  ...extraMethods,
-});
-
 describe('ListService', () => {
   let service: ListService;
   let listRepository: ReturnType<typeof mockListRepository>;
   let listMediaItemsRepository: ReturnType<typeof mockListMediaItemsRepository>;
-  let mediaPersonsRepository: ReturnType<typeof mockMediaPersonsRepository>;
   let fileService: ReturnType<typeof mockFileService>;
   let csvParserService: ReturnType<typeof mockCsvParserService>;
   let listMediaItemService: ReturnType<typeof mockListMediaItemService>;
@@ -139,10 +100,6 @@ describe('ListService', () => {
           provide: getRepositoryToken(ListMediaItem),
           useFactory: mockListMediaItemsRepository,
         },
-        {
-          provide: getRepositoryToken(MediaPerson),
-          useFactory: mockMediaPersonsRepository,
-        },
         { provide: FileService, useFactory: mockFileService },
         { provide: CsvParserService, useFactory: mockCsvParserService },
         { provide: ListMediaItemService, useFactory: mockListMediaItemService },
@@ -156,7 +113,6 @@ describe('ListService', () => {
     service = module.get(ListService);
     listRepository = module.get(getRepositoryToken(List));
     listMediaItemsRepository = module.get(getRepositoryToken(ListMediaItem));
-    mediaPersonsRepository = module.get(getRepositoryToken(MediaPerson));
     fileService = module.get(FileService);
     csvParserService = module.get(CsvParserService);
     listMediaItemService = module.get(ListMediaItemService);
@@ -422,340 +378,14 @@ describe('ListService', () => {
     it.each([
       ['still processing', ListStatus.PROCESSING],
       ['processing failed', ListStatus.FAILED],
-    ])(
-      'should throw BadRequestException when list is %s',
-      async (_label, status) => {
-        listRepository.findOne.mockResolvedValue(makeList({ status }));
-
-        await expect(
-          service.getGenreAnalytics('list-uuid', 'user-uuid'),
-        ).rejects.toThrow(BadRequestException);
-      },
-    );
-  });
-
-  describe('getGenreAnalytics', () => {
-    it('should return genre stats as record', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-      const qb = makeQueryBuilder([
-        { genre: 'Action', count: '5' },
-        { genre: 'Drama', count: '3' },
-      ]);
-      listMediaItemsRepository.createQueryBuilder.mockReturnValue(qb as never);
-
-      const result = await service.getGenreAnalytics('list-uuid', 'user-uuid');
-
-      expect(result).toEqual({ Action: 5, Drama: 3 });
-    });
-  });
-
-  describe('getPersonsAnalytics', () => {
-    it('should return paginated persons analytics', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-
-      const subQb = makeQueryBuilder();
-      const outerQb = makeQueryBuilder([
-        {
-          id: 'p-uuid',
-          name: 'Actor',
-          profilePath: '/profile.jpg',
-          itemCount: '5',
-          titles: ['Movie 1', 'Movie 2'],
-          totalCount: '20',
-        },
-      ]);
-
-      mediaPersonsRepository.createQueryBuilder.mockReturnValue(subQb as never);
-      mediaPersonsRepository.manager.createQueryBuilder.mockReturnValue(
-        outerQb as never,
-      );
-
-      const result = await service.getPersonsAnalytics(
-        'list-uuid',
-        'user-uuid',
-        {
-          role: 'ACTOR' as never,
-          page: 1,
-          limit: 10,
-        },
-      );
-
-      expect(result.totalResults).toBe(20);
-      expect(result.totalPages).toBe(2);
-      expect(result.results[0]).toEqual({
-        id: 'p-uuid',
-        name: 'Actor',
-        profilePath: '/profile.jpg',
-        itemCount: 5,
-        titles: 'Movie 1, Movie 2',
-      });
-    });
-
-    it('should filter persons by search query', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-
-      const subQb = makeQueryBuilder();
-      const searchSubQb = makeQueryBuilder();
-      const outerQb = makeQueryBuilder([
-        {
-          id: 'p-uuid',
-          name: 'Tom Hanks',
-          profilePath: '/profile.jpg',
-          itemCount: '3',
-          titles: ['Forrest Gump'],
-          totalCount: '1',
-        },
-      ]);
-
-      mediaPersonsRepository.createQueryBuilder
-        .mockReturnValueOnce(subQb as never)
-        .mockReturnValueOnce(searchSubQb as never);
-      mediaPersonsRepository.manager.createQueryBuilder.mockReturnValue(
-        outerQb as never,
-      );
-
-      const result = await service.getPersonsAnalytics(
-        'list-uuid',
-        'user-uuid',
-        {
-          role: 'ACTOR' as never,
-          page: 1,
-          limit: 10,
-          search: 'Tom',
-        },
-      );
-
-      expect(result.results[0].name).toBe('Tom Hanks');
-      expect(subQb.setParameter).toHaveBeenCalledWith('search', '%Tom%');
-    });
-  });
-
-  describe('getMediaItems', () => {
-    it('should return paginated media items without internal fields', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-
-      const subQb = makeQueryBuilder();
-      const outerQb = makeQueryBuilder([
-        {
-          id: 1,
-          title: 'Movie',
-          posterPath: '/poster.jpg',
-          type: MediaType.MOVIE,
-          imdbId: 'tt1234567',
-          position: 1,
-          totalCount: '5',
-        },
-      ]);
-
-      listMediaItemsRepository.createQueryBuilder.mockReturnValue(
-        subQb as never,
-      );
-      listMediaItemsRepository.manager.createQueryBuilder.mockReturnValue(
-        outerQb as never,
-      );
-
-      const result = await service.getMediaItems('list-uuid', 'user-uuid', {
-        page: 1,
-        limit: 10,
-      });
-
-      expect(result.totalResults).toBe(5);
-      expect(result.results[0].title).toBe('Movie');
-      expect(result.results[0]).not.toHaveProperty('position');
-      expect(result.results[0]).not.toHaveProperty('totalCount');
-    });
-
-    it('should filter by search query', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-
-      const subQb = makeQueryBuilder();
-      const outerQb = makeQueryBuilder([
-        {
-          id: 1,
-          title: 'Inception',
-          posterPath: '/poster.jpg',
-          type: MediaType.MOVIE,
-          imdbId: 'tt1375666',
-          position: 1,
-          totalCount: '1',
-        },
-      ]);
-
-      listMediaItemsRepository.createQueryBuilder.mockReturnValue(
-        subQb as never,
-      );
-      listMediaItemsRepository.manager.createQueryBuilder.mockReturnValue(
-        outerQb as never,
-      );
-
-      await service.getMediaItems('list-uuid', 'user-uuid', {
-        page: 1,
-        limit: 10,
-        search: 'Inception',
-      });
-
-      expect(subQb.andWhere).toHaveBeenCalledWith(
-        'LOWER(media.title) LIKE LOWER(:search)',
-        { search: '%Inception%' },
+    ])('should throw BadRequestException when list is %s', (_label, status) => {
+      expect(() => service.checkListStatus(makeList({ status }))).toThrow(
+        BadRequestException,
       );
     });
-  });
 
-  describe('getMediaTypeStats', () => {
-    it('should return media type stats as record', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-      const qb = makeQueryBuilder([
-        { type: MediaType.MOVIE, count: '8' },
-        { type: MediaType.TV, count: '2' },
-      ]);
-      listMediaItemsRepository.createQueryBuilder.mockReturnValue(qb as never);
-
-      const result = await service.getMediaTypeStats('list-uuid', 'user-uuid');
-
-      expect(result).toEqual({ [MediaType.MOVIE]: 8, [MediaType.TV]: 2 });
-    });
-  });
-
-  describe('getRatingStats', () => {
-    it('should return all 10 rating slots with zeros for missing ratings', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-      const qb = makeQueryBuilder([
-        { rating: '8', count: '3' },
-        { rating: '10', count: '1' },
-      ]);
-      listMediaItemsRepository.createQueryBuilder.mockReturnValue(qb as never);
-
-      const result = await service.getRatingStats('list-uuid', 'user-uuid', {});
-
-      expect(Object.keys(result)).toHaveLength(10);
-      expect(result[8]).toBe(3);
-      expect(result[10]).toBe(1);
-      expect(result[1]).toBe(0);
-    });
-  });
-
-  describe('getGenres', () => {
-    it('should return list of genres', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-      const qb = makeQueryBuilder([{ genre: 'Action' }, { genre: 'Drama' }]);
-      listMediaItemsRepository.createQueryBuilder.mockReturnValue(qb as never);
-
-      expect(await service.getGenres('list-uuid', 'user-uuid')).toEqual([
-        'Action',
-        'Drama',
-      ]);
-    });
-  });
-
-  describe('getYears', () => {
-    it('should return list of years', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-      const qb = makeQueryBuilder([{ year: 2022 }, { year: 2023 }]);
-      listMediaItemsRepository.createQueryBuilder.mockReturnValue(qb as never);
-
-      expect(await service.getYears('list-uuid', 'user-uuid')).toEqual([
-        2022, 2023,
-      ]);
-    });
-  });
-
-  describe('getYearsAnalytics', () => {
-    it('should return year stats as record', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-      const qb = makeQueryBuilder([
-        { year: '2022', count: '4' },
-        { year: '2023', count: '6' },
-      ]);
-      listMediaItemsRepository.createQueryBuilder.mockReturnValue(qb as never);
-
-      expect(await service.getYearsAnalytics('list-uuid', 'user-uuid')).toEqual(
-        { '2022': 4, '2023': 6 },
-      );
-    });
-  });
-
-  describe('getAmountStats', () => {
-    it('should return total count and runtimes', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-
-      const countQb = makeQueryBuilder();
-      countQb.getCount.mockResolvedValue(10);
-
-      const moviesRuntimeQb = makeQueryBuilder();
-      moviesRuntimeQb.getRawOne.mockResolvedValue({ totalRuntime: '1200' });
-
-      const tvRuntimeQb = makeQueryBuilder();
-      tvRuntimeQb.getRawOne.mockResolvedValue({ totalRuntime: '800' });
-
-      listMediaItemsRepository.createQueryBuilder
-        .mockReturnValueOnce(countQb as never)
-        .mockReturnValueOnce(moviesRuntimeQb as never)
-        .mockReturnValueOnce(tvRuntimeQb as never);
-
-      const result = await service.getAmountStats('list-uuid', 'user-uuid');
-
-      expect(result).toEqual({
-        total: 10,
-        totalMoviesRuntime: '1200',
-        totalTVShowsRuntime: '800',
-        totalRuntime: 2000,
-      });
-    });
-  });
-
-  describe('getUpcomingTVShows', () => {
-    it('should return paginated upcoming TV shows', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-
-      const resultsQb = makeQueryBuilder([
-        { id: 1, title: 'TV Show', posterPath: '/poster.jpg' },
-      ]);
-      const countQb = makeQueryBuilder();
-      countQb.getCount.mockResolvedValue(5);
-
-      listMediaItemsRepository.createQueryBuilder
-        .mockReturnValueOnce(resultsQb as never)
-        .mockReturnValueOnce(countQb as never);
-
-      const result = await service.getUpcomingTVShows(
-        'list-uuid',
-        'user-uuid',
-        { page: 1, limit: 10 },
-      );
-
-      expect(result.totalResults).toBe(5);
-      expect(result.results[0].title).toBe('TV Show');
-    });
-  });
-
-  describe('getCountryAnalytics', () => {
-    it('should return country stats as record', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-      const qb = makeQueryBuilder([
-        { country: 'US', count: '15' },
-        { country: 'GB', count: '8' },
-      ]);
-      listMediaItemsRepository.createQueryBuilder.mockReturnValue(qb as never);
-
-      expect(
-        await service.getCountryAnalytics('list-uuid', 'user-uuid'),
-      ).toEqual({ US: 15, GB: 8 });
-    });
-  });
-
-  describe('getCompanyAnalytics', () => {
-    it('should return company stats as record limited to 40', async () => {
-      listRepository.findOne.mockResolvedValue(makeList());
-      const qb = makeQueryBuilder([{ company: 'Warner Bros.', count: '12' }]);
-      listMediaItemsRepository.createQueryBuilder.mockReturnValue(qb as never);
-
-      const result = await service.getCompanyAnalytics(
-        'list-uuid',
-        'user-uuid',
-      );
-
-      expect(result).toEqual({ 'Warner Bros.': 12 });
-      expect(qb.limit).toHaveBeenCalledWith(40);
+    it('should not throw for a completed list', () => {
+      expect(() => service.checkListStatus(makeList())).not.toThrow();
     });
   });
 

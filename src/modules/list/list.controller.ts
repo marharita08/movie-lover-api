@@ -21,10 +21,14 @@ import {
   GetRatingStatsQueryDto,
 } from './dto';
 import { ListService } from './list.service';
+import { ListAnalyticsService } from './list-analytics.service';
 
 @Controller('list')
 export class ListController {
-  constructor(private readonly listService: ListService) {}
+  constructor(
+    private readonly listService: ListService,
+    private readonly listAnalyticsService: ListAnalyticsService,
+  ) {}
 
   @Post()
   create(@Body() dto: CreateListDto, @GetUser() user: UserDto) {
@@ -57,7 +61,7 @@ export class ListController {
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('id') userId: string,
   ) {
-    return this.listService.getGenreAnalytics(id, userId);
+    return this.listAnalyticsService.getGenreAnalytics({ userId, listId: id });
   }
 
   @Get(':id/person/stats')
@@ -66,7 +70,10 @@ export class ListController {
     @Query() query: GetPersonStatsQuery,
     @GetUser('id') userId: string,
   ) {
-    return this.listService.getPersonsAnalytics(id, userId, query);
+    return this.listAnalyticsService.getPersonsAnalytics(
+      { userId, listId: id },
+      query,
+    );
   }
 
   @Get(':id/media')
@@ -75,7 +82,7 @@ export class ListController {
     @Query() query: GetMediaItemsQueryDto,
     @GetUser('id') userId: string,
   ) {
-    return this.listService.getMediaItems(id, userId, query);
+    return this.listAnalyticsService.getMediaItems(id, userId, query);
   }
 
   @Get(':id/media-type/stats')
@@ -83,7 +90,7 @@ export class ListController {
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('id') userId: string,
   ) {
-    return this.listService.getMediaTypeStats(id, userId);
+    return this.listAnalyticsService.getMediaTypeStats({ userId, listId: id });
   }
 
   @Get(':id/rating/stats')
@@ -92,7 +99,10 @@ export class ListController {
     @Query() query: GetRatingStatsQueryDto,
     @GetUser('id') userId: string,
   ) {
-    return this.listService.getRatingStats(id, userId, query);
+    return this.listAnalyticsService.getRatingStats(
+      { userId, listId: id },
+      query,
+    );
   }
 
   @Get(':id/genres')
@@ -100,7 +110,7 @@ export class ListController {
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('id') userId: string,
   ) {
-    return this.listService.getGenres(id, userId);
+    return this.listAnalyticsService.getGenres({ userId, listId: id });
   }
 
   @Get(':id/years')
@@ -108,7 +118,7 @@ export class ListController {
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('id') userId: string,
   ) {
-    return this.listService.getYears(id, userId);
+    return this.listAnalyticsService.getYears({ userId, listId: id });
   }
 
   @Get(':id/years/stats')
@@ -116,7 +126,7 @@ export class ListController {
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('id') userId: string,
   ) {
-    return this.listService.getYearsAnalytics(id, userId);
+    return this.listAnalyticsService.getYearsAnalytics({ userId, listId: id });
   }
 
   @Get(':id/amount/stats')
@@ -124,7 +134,7 @@ export class ListController {
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('id') userId: string,
   ) {
-    return this.listService.getAmountStats(id, userId);
+    return this.listAnalyticsService.getAmountStats({ userId, listId: id });
   }
 
   @Get(':id/tv/upcoming')
@@ -133,7 +143,10 @@ export class ListController {
     @GetUser('id') userId: string,
     @Query() query: GetMediaItemsQueryDto,
   ) {
-    return this.listService.getUpcomingTVShows(id, userId, query);
+    return this.listAnalyticsService.getUpcomingTVShows(
+      { userId, listId: id },
+      query,
+    );
   }
 
   @Get(':id/country/stats')
@@ -141,7 +154,10 @@ export class ListController {
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('id') userId: string,
   ) {
-    return this.listService.getCountryAnalytics(id, userId);
+    return this.listAnalyticsService.getCountryAnalytics({
+      userId,
+      listId: id,
+    });
   }
 
   @Get(':id/company/stats')
@@ -149,6 +165,9 @@ export class ListController {
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('id') userId: string,
   ) {
-    return this.listService.getCompanyAnalytics(id, userId);
+    return this.listAnalyticsService.getCompanyAnalytics({
+      userId,
+      listId: id,
+    });
   }
 }

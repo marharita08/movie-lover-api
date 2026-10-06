@@ -79,6 +79,10 @@ export class TmdbResponseMapperService {
       video: tmdbMovieDetails.video,
       voteAverage: tmdbMovieDetails.vote_average,
       voteCount: tmdbMovieDetails.vote_count,
+      keywords: (tmdbMovieDetails.keywords?.keywords || []).map((keyword) => ({
+        id: keyword.id,
+        name: keyword.name,
+      })),
     };
   }
 
@@ -198,6 +202,10 @@ export class TmdbResponseMapperService {
       voteAverage: tmdbTvShowDetails.vote_average,
       voteCount: tmdbTvShowDetails.vote_count,
       imdbId: tmdbTvShowDetails.external_ids?.imdb_id,
+      keywords: (tmdbTvShowDetails.keywords?.results || []).map((keyword) => ({
+        id: keyword.id,
+        name: keyword.name,
+      })),
     };
   }
 

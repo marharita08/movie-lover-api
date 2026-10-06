@@ -95,6 +95,18 @@ describe('TmdbResponseMapperService', () => {
       expect(result.productionCompanies).toEqual([]);
       expect(result.productionCountries).toEqual([]);
       expect(result.spokenLanguages).toEqual([]);
+      expect(result.keywords).toEqual([]);
+    });
+
+    it('should map appended keywords', () => {
+      const input = {
+        belongs_to_collection: null,
+        keywords: { keywords: [{ id: 1, name: 'desert' }] },
+      } as unknown as TmdbMovieDetailsResponseDto;
+
+      const result = service.mapMovieDetails(input);
+
+      expect(result.keywords).toEqual([{ id: 1, name: 'desert' }]);
     });
   });
 
@@ -341,6 +353,19 @@ describe('TmdbResponseMapperService', () => {
       expect(result.createdBy).toEqual([]);
       expect(result.productionCompanies).toEqual([]);
       expect(result.seasons).toEqual([]);
+      expect(result.keywords).toEqual([]);
+    });
+
+    it('should map appended keywords from results', () => {
+      const input = {
+        external_ids: {},
+        next_episode_to_air: null,
+        keywords: { results: [{ id: 9714, name: 'detective' }] },
+      } as unknown as TmdbTvShowDetailsResponseDto;
+
+      const result = service.mapTvShowDetails(input);
+
+      expect(result.keywords).toEqual([{ id: 9714, name: 'detective' }]);
     });
   });
 

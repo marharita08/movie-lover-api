@@ -129,7 +129,7 @@ export class TmdbService {
     try {
       const { data } = await this.http.get<TmdbMovieDetailsResponseDto>(
         `/movie/${id}`,
-        { params: { language } },
+        { params: { append_to_response: 'keywords', language } },
       );
       const mapped = this.tmdbResponseMapperService.mapMovieDetails(data);
 
@@ -220,7 +220,7 @@ export class TmdbService {
       const { data } = await this.http.get<TmdbTvShowDetailsResponseDto>(
         `/tv/${tvShowId}`,
         {
-          params: { append_to_response: 'external_ids', language },
+          params: { append_to_response: 'external_ids,keywords', language },
         },
       );
 

@@ -5,6 +5,11 @@ export interface CollectionDto {
   backdropPath: string | null;
 }
 
+export interface KeywordDto {
+  id: number;
+  name: string;
+}
+
 export interface MovieDetailsResponseDto {
   adult: boolean;
   backdropPath: string | null;
@@ -46,4 +51,5 @@ export interface MovieDetailsResponseDto {
   video: boolean;
   voteAverage: number;
   voteCount: number;
+  keywords: KeywordDto[];
 }

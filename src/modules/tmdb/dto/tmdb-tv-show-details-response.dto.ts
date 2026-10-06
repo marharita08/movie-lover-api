@@ -1,3 +1,5 @@
+import { TmdbKeywordDto } from './tmdb-movie-details-response.dto';
+
 export interface TmdbTvShowDetailsResponseDto {
   adult: boolean;
   backdrop_path: string | null;
@@ -84,5 +86,8 @@ export interface TmdbTvShowDetailsResponseDto {
   vote_count: number;
   external_ids: {
     imdb_id: string | null;
+  };
+  keywords?: {
+    results: TmdbKeywordDto[];
   };
 }

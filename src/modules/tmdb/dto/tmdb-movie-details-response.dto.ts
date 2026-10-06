@@ -5,6 +5,11 @@ export interface TmdbCollectionDto {
   backdrop_path: string | null;
 }
 
+export interface TmdbKeywordDto {
+  id: number;
+  name: string;
+}
+
 export interface TmdbMovieDetailsResponseDto {
   adult: boolean;
   backdrop_path: string | null;
@@ -52,4 +57,7 @@ export interface TmdbMovieDetailsResponseDto {
   video: boolean;
   vote_average: number;
   vote_count: number;
+  keywords?: {
+    keywords: TmdbKeywordDto[];
+  };
 }

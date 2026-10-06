@@ -78,6 +78,12 @@ const makeMovieDetails = (overrides = {}) => ({
   status: 'Released',
   productionCountries: [{ iso31661: 'US' }, { iso31661: 'CA' }],
   productionCompanies: [{ name: 'Warner Bros.' }, { name: 'Legendary' }],
+  keywords: [
+    { id: 1, name: 'desert' },
+    { id: 2, name: 'chosen one' },
+  ],
+  belongsToCollection: { id: 726871, name: 'Dune Collection' },
+  originalLanguage: 'en',
   ...overrides,
 });
 
@@ -87,6 +93,8 @@ const makeTvShowDetails = (overrides = {}) => ({
   numberOfEpisodes: 30,
   productionCountries: [{ iso31661: 'US' }],
   productionCompanies: [{ name: 'HBO' }],
+  keywords: [{ id: 3, name: 'detective' }],
+  originalLanguage: 'uk',
   nextEpisodeToAir: null,
   ...overrides,
 });
@@ -292,6 +300,10 @@ describe('MediaItemService', () => {
       expect(mediaItem.status).toBe('Released');
       expect(mediaItem.countries).toEqual(['US', 'CA']);
       expect(mediaItem.companies).toEqual(['Warner Bros.', 'Legendary']);
+      expect(mediaItem.keywords).toEqual(['desert', 'chosen one']);
+      expect(mediaItem.collectionId).toBe(726871);
+      expect(mediaItem.collectionName).toBe('Dune Collection');
+      expect(mediaItem.originalLanguage).toBe('en');
       expect(tmdbService.movieDetails).toHaveBeenCalledWith(100);
       expect(mediaItemRepository.save).toHaveBeenCalledWith(mediaItem);
       expect(tmdbService.getMovieCredits).toHaveBeenCalledWith(100);
@@ -305,6 +317,26 @@ describe('MediaItemService', () => {
         topActors,
         PersonRole.ACTOR,
       );
+    });
+
+    it('should set null collection when movie does not belong to one', async () => {
+      const mediaItem = makeMediaItem();
+
+      mediaItemRepository.findOne.mockResolvedValue(null as never);
+      mediaItemRepository.create.mockReturnValue(mediaItem);
+      tmdbService.findMediaByImdbId.mockResolvedValue(
+        makeTmdbData(MediaType.MOVIE) as never,
+      );
+      tmdbService.movieDetails.mockResolvedValue(
+        makeMovieDetails({ belongsToCollection: null }) as never,
+      );
+      mediaItemRepository.save.mockResolvedValue(mediaItem);
+      tmdbService.getMovieCredits.mockResolvedValue(null);
+
+      await service.getOrCreate(makeImdbRow());
+
+      expect(mediaItem.collectionId).toBeNull();
+      expect(mediaItem.collectionName).toBeNull();
     });
 
     it('should continue if movieDetails throws', async () => {
@@ -349,6 +381,8 @@ describe('MediaItemService', () => {
       expect(mediaItem.status).toBe('Released');
       expect(mediaItem.countries).toEqual(['US']);
       expect(mediaItem.companies).toEqual(['HBO']);
+      expect(mediaItem.keywords).toEqual(['detective']);
+      expect(mediaItem.originalLanguage).toBe('uk');
       expect(mediaItem.numberOfEpisodes).toBe(30);
       expect(mediaItem.nextEpisodeAirDate).toBeNull();
       expect(tmdbService.getTVShowCredits).toHaveBeenCalledWith(100);

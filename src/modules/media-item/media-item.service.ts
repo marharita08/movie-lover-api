@@ -256,6 +256,13 @@ export class MediaItemService {
         mediaItem.companies = movieDetails.productionCompanies.map(
           (company) => company.name,
         );
+        mediaItem.keywords = movieDetails.keywords.map(
+          (keyword) => keyword.name,
+        );
+        mediaItem.collectionId = movieDetails.belongsToCollection?.id ?? null;
+        mediaItem.collectionName =
+          movieDetails.belongsToCollection?.name ?? null;
+        mediaItem.originalLanguage = movieDetails.originalLanguage;
         mediaItem.status = movieDetails.status;
       } catch (error) {
         this.logger.error(
@@ -275,6 +282,10 @@ export class MediaItemService {
         mediaItem.companies = tvShowDetails.productionCompanies.map(
           (company) => company.name,
         );
+        mediaItem.keywords = tvShowDetails.keywords.map(
+          (keyword) => keyword.name,
+        );
+        mediaItem.originalLanguage = tvShowDetails.originalLanguage;
         mediaItem.status = tvShowDetails.status;
         mediaItem.numberOfEpisodes = tvShowDetails.numberOfEpisodes;
         mediaItem.nextEpisodeAirDate = tvShowDetails.nextEpisodeToAir?.airDate

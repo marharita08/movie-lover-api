@@ -1,3 +1,5 @@
+import { KeywordDto } from './movie-details-response.dto';
+
 export interface TvShowDetailsResponseDto {
   adult: boolean;
   backdropPath: string | null;
@@ -60,4 +62,5 @@ export interface TvShowDetailsResponseDto {
   voteAverage: number;
   voteCount: number;
   imdbId: string | null;
+  keywords: KeywordDto[];
 }

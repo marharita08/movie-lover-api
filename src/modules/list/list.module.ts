@@ -15,9 +15,11 @@ import { TmdbModule } from 'src/modules/tmdb/tmdb.module';
 
 import { ListMediaItemModule } from '../list-media-item/list-media-item.module';
 
+import { LibraryToolsService } from './library-tools.service';
 import { ListController } from './list.controller';
 import { ListProcessor } from './list.processor';
 import { ListService } from './list.service';
+import { ListAnalyticsService } from './list-analytics.service';
 import {
   LIST_PROCESSING_JOB_OPTIONS,
   LIST_PROCESSING_QUEUE,
@@ -42,7 +44,12 @@ import {
     }),
   ],
   controllers: [ListController],
-  providers: [ListService, ListProcessor],
-  exports: [ListService],
+  providers: [
+    ListService,
+    ListAnalyticsService,
+    LibraryToolsService,
+    ListProcessor,
+  ],
+  exports: [ListService, LibraryToolsService],
 })
 export class ListModule {}
