@@ -24,8 +24,10 @@
     "migration:run:prod": "typeorm migration:run -d dist/data-source.js"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.24.1",
     "@keyv/redis": "^5.1.6",
+    "@langchain/core": "^1.2.17",
+    "@langchain/google": "^0.2.10",
+    "@langchain/langgraph": "^1.4.21",
     "@nestjs/bullmq": "^11.0.5",
     "@nestjs/cache-manager": "^3.1.0",
     "@nestjs/common": "^11.0.1",
@@ -52,6 +54,7 @@
     "helmet": "^8.3.0",
     "joi": "^18.2.3",
     "keyv": "^5.6.0",
+    "langchain": "^1.5.16",
     "multer": "^2.0.2",
     "nestjs-i18n": "^10.6.1",
     "papaparse": "^5.5.3",
@@ -60,7 +63,8 @@
     "redis": "^5.11.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "typeorm": "^0.3.28"
+    "typeorm": "^0.3.28",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -74,7 +78,7 @@
     "@types/jest": "^30.0.0",
     "@types/joi": "^17.2.2",
     "@types/multer": "^2.1.0",
-    "@types/node": "^22.10.7",
+    "@types/node": "^24.19.2",
     "@types/papaparse": "^5.5.2",
     "@types/passport": "^1.0.17",
     "@types/supertest": "^6.0.2",

@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { FindManyOptions, Repository } from 'typeorm';
 
 import { TranslationKeys } from 'src/const/translations/keys';
 import { ChatMessage, MediaType, MessageAuthor } from 'src/entities';
@@ -8,19 +8,21 @@ import { TranslationService } from 'src/modules/translation/translation.service'
 
 import { AiService } from '../ai/ai.service';
 import { ListService } from '../list/list.service';
+import { TmdbService } from '../tmdb/tmdb.service';
 
 import { ChatService } from './chat.service';
-import { MediaSearchService } from './media-search.service';
+
+jest.mock('@langchain/google', () => ({ ChatGoogle: jest.fn() }));
 
 describe('ChatService', () => {
   let service: ChatService;
   let chatMessageRepository: jest.Mocked<Repository<ChatMessage>>;
   let aiService: jest.Mocked<AiService>;
   let listService: jest.Mocked<ListService>;
-  let mediaSearchService: jest.Mocked<MediaSearchService>;
+  let tmdbService: jest.Mocked<TmdbService>;
 
   const mockUserId = 'user-uuid';
-  const mockUser = { id: mockUserId, language: 'en-US' };
+  const mockUser = { id: mockUserId, language: 'uk-UA' };
 
   const mockLists = [{ name: 'My Movies', totalItems: 3 }];
 
@@ -28,6 +30,14 @@ describe('ChatService', () => {
     id: 'msg-1',
     text: 'Previous message',
     author: MessageAuthor.USER,
+  } as ChatMessage;
+
+  const mockRecommendedMessage = {
+    id: 'msg-0',
+    mediaItems: [
+      { type: MediaType.TV, id: 1399, title: 'GoT', posterPath: null },
+      { type: MediaType.MOVIE, id: 603, title: 'Matrix', posterPath: null },
+    ],
   } as ChatMessage;
 
   beforeEach(async () => {
@@ -57,8 +67,8 @@ describe('ChatService', () => {
           },
         },
         {
-          provide: MediaSearchService,
-          useValue: { resolveMediaItem: jest.fn() },
+          provide: TmdbService,
+          useValue: { movieDetails: jest.fn(), getTVShowDetails: jest.fn() },
         },
       ],
     }).compile();
@@ -67,7 +77,7 @@ describe('ChatService', () => {
     chatMessageRepository = module.get(getRepositoryToken(ChatMessage));
     aiService = module.get(AiService);
     listService = module.get(ListService);
-    mediaSearchService = module.get(MediaSearchService);
+    tmdbService = module.get(TmdbService);
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -82,63 +92,80 @@ describe('ChatService', () => {
         Promise.resolve(msg as ChatMessage),
       );
       chatMessageRepository.count.mockResolvedValue(1);
-      chatMessageRepository.find.mockResolvedValue([mockHistoryMessage]);
+      chatMessageRepository.find.mockImplementation(
+        (options?: FindManyOptions<ChatMessage>) =>
+          Promise.resolve(
+            options?.select ? [mockRecommendedMessage] : [mockHistoryMessage],
+          ),
+      );
+      tmdbService.movieDetails.mockResolvedValue({
+        id: 27205,
+        title: 'Початок',
+        posterPath: '/inception.jpg',
+      } as never);
+      tmdbService.getTVShowDetails.mockResolvedValue({
+        id: 91239,
+        name: 'Бріджертони',
+        posterPath: '/bridgerton.jpg',
+      } as never);
     });
 
-    it('should save user message, call AI with lists and history, save assistant response', async () => {
-      const mockAiResponse = {
+    it('should call AI with lists, history and previously recommended keys, then save resolved cards', async () => {
+      aiService.getRecommendations.mockResolvedValue({
         text: 'Here are my recommendations',
         recommendations: [
-          {
-            title: 'Inception',
-            original_title: 'Inception',
-            year: 2010,
-            type: MediaType.MOVIE,
-          },
+          { tmdbId: 27205, type: MediaType.MOVIE, reason: 'Mind-bending' },
+          { tmdbId: 91239, type: MediaType.TV, reason: 'Romance' },
         ],
-      };
-      const mockMediaItem = {
-        id: 123,
-        title: 'Inception',
-        posterPath: '/poster.jpg',
-        type: MediaType.MOVIE,
-      };
-
-      aiService.getRecommendations.mockResolvedValue(mockAiResponse);
-      mediaSearchService.resolveMediaItem.mockResolvedValue(
-        mockMediaItem as never,
-      );
+      });
 
       await service.processUserMessage(mockUser as never, {
-        message: 'Recommend me a movie',
+        message: 'Recommend me something',
       });
 
       expect(chatMessageRepository.create).toHaveBeenCalledWith({
         userId: mockUserId,
-        text: 'Recommend me a movie',
+        text: 'Recommend me something',
         author: MessageAuthor.USER,
         mediaItems: null,
       });
-
-      expect(listService.findCompletedListSummaries).toHaveBeenCalledWith(
-        mockUserId,
+      expect(chatMessageRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            userId: mockUserId,
+            author: MessageAuthor.ASSISTANT,
+          }),
+        }),
       );
-
-      expect(aiService.getRecommendations).toHaveBeenCalledWith(mockLists, [
-        mockHistoryMessage,
-      ]);
-
-      expect(mediaSearchService.resolveMediaItem).toHaveBeenCalledWith(
-        mockAiResponse.recommendations[0],
-        mockUser.language,
-      );
-
+      expect(aiService.getRecommendations).toHaveBeenCalledWith({
+        userId: mockUserId,
+        lists: mockLists,
+        history: [mockHistoryMessage],
+        previouslyRecommended: new Set(['tv:1399', 'movie:603']),
+      });
+      expect(tmdbService.movieDetails).toHaveBeenCalledWith(27205, 'uk-UA');
+      expect(tmdbService.getTVShowDetails).toHaveBeenCalledWith(91239, 'uk-UA');
       expect(chatMessageRepository.save).toHaveBeenLastCalledWith(
         expect.objectContaining({
           userId: mockUserId,
-          text: mockAiResponse.text,
+          text: 'Here are my recommendations',
           author: MessageAuthor.ASSISTANT,
-          mediaItems: [mockMediaItem],
+          mediaItems: [
+            {
+              type: MediaType.MOVIE,
+              id: 27205,
+              title: 'Початок',
+              posterPath: '/inception.jpg',
+              reason: 'Mind-bending',
+            },
+            {
+              type: MediaType.TV,
+              id: 91239,
+              title: 'Бріджертони',
+              posterPath: '/bridgerton.jpg',
+              reason: 'Romance',
+            },
+          ],
           isError: false,
         }),
       );
@@ -152,8 +179,7 @@ describe('ChatService', () => {
 
       await service.processUserMessage(mockUser as never, { message: 'Hi' });
 
-      expect(mediaSearchService.resolveMediaItem).not.toHaveBeenCalled();
-
+      expect(tmdbService.movieDetails).not.toHaveBeenCalled();
       expect(chatMessageRepository.save).toHaveBeenLastCalledWith(
         expect.objectContaining({
           text: 'I have no recommendations',
@@ -164,69 +190,47 @@ describe('ChatService', () => {
       );
     });
 
-    it('should include only successful media items when some resolveMediaItem calls fail', async () => {
-      const mockAiResponse = {
+    it('should include only successfully resolved media items', async () => {
+      aiService.getRecommendations.mockResolvedValue({
         text: 'Recommendations',
         recommendations: [
-          {
-            title: 'Inception',
-            original_title: 'Inception',
-            year: 2010,
-            type: MediaType.MOVIE,
-          },
-          {
-            title: 'Unknown',
-            original_title: 'Unknown',
-            year: 2020,
-            type: MediaType.MOVIE,
-          },
+          { tmdbId: 27205, type: MediaType.MOVIE, reason: 'a' },
+          { tmdbId: 1, type: MediaType.MOVIE, reason: 'b' },
         ],
-      };
-      const mockMediaItem = {
-        id: 123,
-        title: 'Inception',
-        posterPath: '/poster.jpg',
-        type: MediaType.MOVIE,
-      };
-
-      aiService.getRecommendations.mockResolvedValue(mockAiResponse);
-      mediaSearchService.resolveMediaItem
-        .mockResolvedValueOnce(mockMediaItem as never)
+      });
+      tmdbService.movieDetails
+        .mockResolvedValueOnce({
+          id: 27205,
+          title: 'Inception',
+          posterPath: null,
+        } as never)
         .mockRejectedValueOnce(new Error('Not found'));
 
       await service.processUserMessage(mockUser as never, { message: 'Test' });
 
       expect(chatMessageRepository.save).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          text: mockAiResponse.text,
-          mediaItems: [mockMediaItem],
+          text: 'Recommendations',
+          mediaItems: [
+            {
+              type: MediaType.MOVIE,
+              id: 27205,
+              title: 'Inception',
+              posterPath: null,
+              reason: 'a',
+            },
+          ],
           isError: false,
         }),
       );
     });
 
-    it('should save error message when all resolveMediaItem calls fail', async () => {
+    it('should save error message when no media item can be resolved', async () => {
       aiService.getRecommendations.mockResolvedValue({
         text: 'Recommendations',
-        recommendations: [
-          {
-            title: 'Unknown 1',
-            original_title: 'Unknown 1',
-            year: 2020,
-            type: MediaType.MOVIE,
-          },
-          {
-            title: 'Unknown 2',
-            original_title: 'Unknown 1',
-            year: 2021,
-            type: MediaType.MOVIE,
-          },
-        ],
+        recommendations: [{ tmdbId: 1, type: MediaType.MOVIE, reason: 'a' }],
       });
-
-      mediaSearchService.resolveMediaItem.mockRejectedValue(
-        new Error('Not found'),
-      );
+      tmdbService.movieDetails.mockRejectedValue(new Error('Not found'));
 
       await service.processUserMessage(mockUser as never, { message: 'Test' });
 

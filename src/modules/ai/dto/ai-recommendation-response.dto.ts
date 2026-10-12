@@ -1,6 +1,6 @@
-import { AIRecommendationItemDto } from './ai-recommendation-item.dto';
+import { RecommendationItemDto } from './recommendation-item.dto';
 
 export interface AIRecommendationResponseDto {
   text: string;
-  recommendations: AIRecommendationItemDto[];
+  recommendations: RecommendationItemDto[];
 }

@@ -27,6 +27,8 @@ What would you like to watch today?`,
     'Your token has expired or is not valid',
   [TranslationKeys.ERROR_RECOMMENDATIONS_FAILED]:
     'An error occurred while generating recommendations. Please try again.',
+  [TranslationKeys.CHAT_RECOMMENDATIONS_DEFAULT_TEXT]:
+    'Here are some recommendations for you.',
   [TranslationKeys.ERROR_CSV_EMPTY]: 'CSV file is empty',
   [TranslationKeys.ERROR_EMAIL_SEND_FAILED]: 'Unable to send email',
   [TranslationKeys.VALIDATION_FAILED]: 'Validation failed. {details}',
@@ -54,6 +56,7 @@ What would you like to watch today?`,
   [TranslationKeys.ERROR_PERSON_NOT_FOUND]: 'Person not found',
   [TranslationKeys.ERROR_PERSON_FETCH_FAILED]: 'Failed to get person',
   [TranslationKeys.ERROR_SEARCH_FAILED]: 'Failed to search',
+  [TranslationKeys.ERROR_TMDB_REQUEST_FAILED]: 'Failed to fetch data from TMDB',
   [TranslationKeys.ERROR_USER_NOT_FOUND]: 'User not found',
   [TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE]:
     'AI service is currently unavailable. Please try again later.',

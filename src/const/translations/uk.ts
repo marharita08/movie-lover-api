@@ -26,6 +26,8 @@ export const uk: Record<TranslationKeys, string> = {
   [TranslationKeys.ERROR_INVALID_TOKEN]: 'Ваш токен закінчився або є недійсним',
   [TranslationKeys.ERROR_RECOMMENDATIONS_FAILED]:
     'Виникла помилка під час генерації рекомендацій. Будь ласка, спробуйте ще раз.',
+  [TranslationKeys.CHAT_RECOMMENDATIONS_DEFAULT_TEXT]:
+    'Ось кілька рекомендацій для тебе.',
   [TranslationKeys.ERROR_CSV_EMPTY]: 'CSV файл порожній',
   [TranslationKeys.ERROR_EMAIL_SEND_FAILED]: 'Не вдалось надіслати email',
   [TranslationKeys.VALIDATION_FAILED]: 'Помилка валідації. {details}',
@@ -55,6 +57,8 @@ export const uk: Record<TranslationKeys, string> = {
   [TranslationKeys.ERROR_PERSON_NOT_FOUND]: 'Персону не знайдено',
   [TranslationKeys.ERROR_PERSON_FETCH_FAILED]: 'Не вдалось отримати персону',
   [TranslationKeys.ERROR_SEARCH_FAILED]: 'Помилка пошуку',
+  [TranslationKeys.ERROR_TMDB_REQUEST_FAILED]:
+    'Не вдалося отримати дані з TMDB',
   [TranslationKeys.ERROR_USER_NOT_FOUND]: 'Користувача не знайдено',
   [TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE]:
     'Служба штучного інтелекту тимчасово недоступна. Будь ласка, спробуйте пізніше.',

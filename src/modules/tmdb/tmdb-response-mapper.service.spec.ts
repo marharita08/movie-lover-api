@@ -1,3 +1,5 @@
+import { MediaType } from 'src/entities';
+
 import {
   MovieDto,
   MultiSearchMediaType,
@@ -579,6 +581,137 @@ describe('TmdbResponseMapperService', () => {
       expect(result.page).toBe(1);
       expect(result.totalPages).toBe(0);
       expect(result.totalResults).toBe(0);
+    });
+  });
+
+  describe('mapPersonSearch', () => {
+    it('should map people with their department', () => {
+      const result = service.mapPersonSearch({
+        page: 1,
+        results: [
+          { id: 510, name: 'Tim Burton', known_for_department: 'Directing' },
+        ],
+        total_pages: 1,
+        total_results: 1,
+      });
+
+      expect(result.results).toEqual([
+        { id: 510, name: 'Tim Burton', knownForDepartment: 'Directing' },
+      ]);
+    });
+  });
+
+  describe('mapCompanySearch', () => {
+    it('should map companies and normalize empty countries to null', () => {
+      const result = service.mapCompanySearch({
+        page: 1,
+        results: [
+          { id: 41077, name: 'A24', origin_country: 'US' },
+          { id: 1, name: 'A25', origin_country: '' },
+        ],
+        total_pages: 1,
+        total_results: 2,
+      });
+
+      expect(result.results).toEqual([
+        { id: 41077, name: 'A24', originCountry: 'US' },
+        { id: 1, name: 'A25', originCountry: null },
+      ]);
+    });
+  });
+
+  describe('mapCombinedCredits', () => {
+    it('should map cast and crew, keeping only movie and TV credits', () => {
+      const result = service.mapCombinedCredits({
+        cast: [
+          {
+            id: 1,
+            media_type: 'tv',
+            name: 'Show',
+            first_air_date: '2020-01-01',
+            character: 'Host',
+            vote_average: 7,
+            vote_count: 10,
+          },
+          {
+            id: 2,
+            media_type: 'person',
+            vote_average: 0,
+            vote_count: 0,
+          },
+        ],
+        crew: [
+          {
+            id: 3,
+            media_type: 'movie',
+            title: 'Big Fish',
+            release_date: '',
+            job: 'Director',
+            vote_average: 7.7,
+            vote_count: 5000,
+          },
+        ],
+      });
+
+      expect(result).toEqual({
+        cast: [
+          {
+            id: 1,
+            type: MediaType.TV,
+            title: 'Show',
+            releaseDate: '2020-01-01',
+            role: 'Host',
+            voteAverage: 7,
+            voteCount: 10,
+          },
+        ],
+        crew: [
+          {
+            id: 3,
+            type: MediaType.MOVIE,
+            title: 'Big Fish',
+            releaseDate: null,
+            role: 'Director',
+            voteAverage: 7.7,
+            voteCount: 5000,
+          },
+        ],
+      });
+    });
+  });
+
+  describe('mapCollectionDetails', () => {
+    it('should map the collection and its parts as movies', () => {
+      const result = service.mapCollectionDetails({
+        id: 86311,
+        name: 'The Avengers Collection',
+        overview: 'MCU',
+        parts: [
+          {
+            adult: false,
+            backdrop_path: null,
+            genre_ids: [28],
+            id: 24428,
+            original_language: 'en',
+            original_title: 'The Avengers',
+            overview: 'Overview',
+            popularity: 50,
+            poster_path: '/p.jpg',
+            release_date: '2012-04-25',
+            title: 'The Avengers',
+            video: false,
+            vote_average: 7.7,
+            vote_count: 30000,
+          },
+        ],
+      });
+
+      expect(result.id).toBe(86311);
+      expect(result.parts[0]).toMatchObject({
+        id: 24428,
+        title: 'The Avengers',
+        releaseDate: '2012-04-25',
+      });
     });
   });
 });

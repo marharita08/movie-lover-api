@@ -10,9 +10,10 @@ import { tmdbConfig } from 'src/config';
 import { MediaType } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
 
-import { CreditsResponseDto } from './dto';
+import { CreditsResponseDto, DiscoverSortBy, KeywordMatchMode } from './dto';
 import { TmdbService } from './tmdb.service';
 import { TmdbResponseMapperService } from './tmdb-response-mapper.service';
+import { DISCOVER_CACHE_TTL_MS } from './const/discover';
 
 const mockCacheManager = () => ({
   get: jest.fn(),
@@ -30,6 +31,11 @@ const mockTmdbResponseMapperService = () => ({
   mapMovie: jest.fn(),
   mapTvShow: jest.fn(),
   mapMultiSearch: jest.fn(),
+  mapTvShows: jest.fn(),
+  mapPersonSearch: jest.fn(),
+  mapCompanySearch: jest.fn(),
+  mapCombinedCredits: jest.fn(),
+  mapCollectionDetails: jest.fn(),
 });
 
 describe('TmdbService', () => {
@@ -571,6 +577,231 @@ describe('TmdbService', () => {
       ['credits is null', null],
     ])('should return empty array when %s', (_label, input) => {
       expect(service.getDirectors(input as never)).toEqual([]);
+    });
+  });
+
+  describe('getMovieRecommendations', () => {
+    it('should fetch, cache and return mapped recommendations', async () => {
+      const raw = { results: [], page: 1, total_pages: 1, total_results: 0 };
+      const mapped = { results: [], page: 1, totalPages: 1, totalResults: 0 };
+      cacheManager.get.mockResolvedValue(undefined);
+      axiosMock.onGet('/movie/603/recommendations').reply(200, raw);
+      tmdbResponseMapperService.mapMoviesResponse.mockReturnValue(mapped);
+
+      const result = await service.getMovieRecommendations(603);
+
+      expect(result).toEqual(mapped);
+      expect(axiosMock.history.get[0].params).toEqual({ language: 'en-US' });
+      expect(cacheManager.set).toHaveBeenCalledWith(
+        'movie-recommendations:603:en-US',
+        mapped,
+        undefined,
+      );
+    });
+
+    it('should return cached data without hitting API', async () => {
+      const cached = { results: [], page: 1, totalPages: 1, totalResults: 0 };
+      cacheManager.get.mockResolvedValue(cached);
+
+      const result = await service.getMovieRecommendations(603);
+
+      expect(result).toBe(cached);
+      expect(axiosMock.history.get).toHaveLength(0);
+    });
+
+    it('should throw NotFoundException on 404', async () => {
+      cacheManager.get.mockResolvedValue(undefined);
+      axiosMock
+        .onGet('/movie/1/recommendations')
+        .reply(404, { status_message: 'Not found' });
+
+      await expect(service.getMovieRecommendations(1)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('should throw InternalServerErrorException on other errors', async () => {
+      cacheManager.get.mockResolvedValue(undefined);
+      axiosMock.onGet('/movie/1/recommendations').reply(500);
+
+      await expect(service.getMovieRecommendations(1)).rejects.toThrow(
+        InternalServerErrorException,
+      );
+    });
+  });
+
+  describe('getTVShowRecommendations', () => {
+    it('should fetch and map TV recommendations', async () => {
+      const raw = { results: [], page: 1, total_pages: 1, total_results: 0 };
+      cacheManager.get.mockResolvedValue(undefined);
+      axiosMock.onGet('/tv/1399/recommendations').reply(200, raw);
+      tmdbResponseMapperService.mapTvShows.mockReturnValue('mapped' as never);
+
+      expect(await service.getTVShowRecommendations(1399)).toBe('mapped');
+      expect(tmdbResponseMapperService.mapTvShows).toHaveBeenCalledWith(raw);
+    });
+  });
+
+  describe('search endpoints', () => {
+    const raw = {
+      results: [{ id: 1, name: 'autumn' }],
+      page: 1,
+      total_pages: 1,
+      total_results: 1,
+    };
+
+    it('should search people with query and language', async () => {
+      axiosMock.onGet('/search/person').reply(200, raw);
+      tmdbResponseMapperService.mapPersonSearch.mockReturnValue(
+        'people' as never,
+      );
+
+      expect(await service.searchPeople('Tim Burton')).toBe('people');
+      expect(axiosMock.history.get[0].params).toEqual({
+        query: 'Tim Burton',
+        language: 'en-US',
+      });
+    });
+
+    it('should search companies', async () => {
+      axiosMock.onGet('/search/company').reply(200, raw);
+      tmdbResponseMapperService.mapCompanySearch.mockReturnValue(
+        'companies' as never,
+      );
+
+      expect(await service.searchCompanies('A24')).toBe('companies');
+      expect(axiosMock.history.get[0].params).toEqual({ query: 'A24' });
+    });
+
+    it('should search keywords and return id/name pairs', async () => {
+      axiosMock.onGet('/search/keyword').reply(200, raw);
+
+      expect(await service.searchKeywords('autumn')).toEqual({
+        page: 1,
+        results: [{ id: 1, name: 'autumn' }],
+        totalPages: 1,
+        totalResults: 1,
+      });
+    });
+  });
+
+  describe('getPersonCombinedCredits', () => {
+    it('should fetch, cache and map combined credits', async () => {
+      cacheManager.get.mockResolvedValue(undefined);
+      axiosMock
+        .onGet('/person/510/combined_credits')
+        .reply(200, { cast: [], crew: [] });
+      tmdbResponseMapperService.mapCombinedCredits.mockReturnValue(
+        'credits' as never,
+      );
+
+      expect(await service.getPersonCombinedCredits(510)).toBe('credits');
+      expect(cacheManager.set).toHaveBeenCalledWith(
+        'person-credits:510:en-US',
+        'credits',
+        undefined,
+      );
+    });
+  });
+
+  describe('getCollection', () => {
+    it('should fetch and map the collection', async () => {
+      cacheManager.get.mockResolvedValue(undefined);
+      axiosMock.onGet('/collection/86311').reply(200, { id: 86311, parts: [] });
+      tmdbResponseMapperService.mapCollectionDetails.mockReturnValue(
+        'collection' as never,
+      );
+
+      expect(await service.getCollection(86311)).toBe('collection');
+    });
+  });
+
+  describe('getGenres', () => {
+    it('should fetch and cache the genre list for the media type', async () => {
+      cacheManager.get.mockResolvedValue(undefined);
+      axiosMock
+        .onGet('/genre/tv/list')
+        .reply(200, { genres: [{ id: 18, name: 'Drama' }] });
+
+      expect(await service.getGenres(MediaType.TV)).toEqual([
+        { id: 18, name: 'Drama' },
+      ]);
+      expect(cacheManager.set).toHaveBeenCalledWith(
+        'genres:tv:en-US',
+        [{ id: 18, name: 'Drama' }],
+        undefined,
+      );
+    });
+  });
+
+  describe('discover by filters', () => {
+    const raw = { results: [], page: 1, total_pages: 1, total_results: 0 };
+
+    beforeEach(() => {
+      cacheManager.get.mockResolvedValue(undefined);
+    });
+
+    it('should build movie discover params with people and release dates', async () => {
+      axiosMock.onGet('/discover/movie').reply(200, raw);
+      tmdbResponseMapperService.mapMoviesResponse.mockReturnValue(
+        'movies' as never,
+      );
+
+      const result = await service.discoverMoviesByFilters({
+        genreIds: [18, 35],
+        keywordIds: [1, 2],
+        personIds: [510, 85],
+        companyIds: [41077, 293354],
+        originCountry: 'UA',
+        originalLanguage: 'uk',
+        releaseDateFrom: '2000-01-01',
+        releaseDateTo: '2010-12-31',
+        sortBy: DiscoverSortBy.RATING,
+        minVoteCount: 200,
+        page: 2,
+      });
+
+      expect(result).toBe('movies');
+      expect(axiosMock.history.get[0].params).toEqual({
+        language: 'en-US',
+        include_adult: false,
+        page: 2,
+        sort_by: 'vote_average.desc',
+        with_genres: '18,35',
+        with_keywords: '1|2',
+        with_people: '510,85',
+        with_companies: '41077|293354',
+        with_origin_country: 'UA',
+        with_original_language: 'uk',
+        'vote_count.gte': 200,
+        'primary_release_date.gte': '2000-01-01',
+        'primary_release_date.lte': '2010-12-31',
+      });
+      expect(cacheManager.set).toHaveBeenCalledWith(
+        expect.stringContaining('discover:movie:filters'),
+        'movies',
+        DISCOVER_CACHE_TTL_MS,
+      );
+    });
+
+    it('should build TV discover params without people and with air dates', async () => {
+      axiosMock.onGet('/discover/tv').reply(200, raw);
+      tmdbResponseMapperService.mapTvShows.mockReturnValue('tv' as never);
+
+      await service.discoverTVShowsByFilters({
+        personIds: [510],
+        keywordIds: [1, 2],
+        keywordMode: KeywordMatchMode.ALL,
+        releaseDateTo: '2020-12-31',
+      });
+
+      expect(axiosMock.history.get[0].params).toEqual({
+        language: 'en-US',
+        include_adult: false,
+        sort_by: 'popularity.desc',
+        with_keywords: '1,2',
+        'first_air_date.lte': '2020-12-31',
+      });
     });
   });
 });

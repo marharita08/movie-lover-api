@@ -1,22 +1,26 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Not, Repository } from 'typeorm';
 
 import { TranslationKeys } from 'src/const/translations/keys';
 import {
   ChatMessage,
+  Language,
   MediaItemRecommendation,
+  MediaType,
   MessageAuthor,
 } from 'src/entities';
 import { PaginatedResponseDto } from 'src/modules/tmdb/dto';
 import { TranslationService } from 'src/modules/translation/translation.service';
 
 import { AiService } from '../ai/ai.service';
+import { RecommendationItemDto } from '../ai/dto/recommendation-item.dto';
+import { toMediaKey } from '../ai/utils/media-key';
 import { ListService } from '../list/list.service';
+import { TmdbService } from '../tmdb/tmdb.service';
 import { UserDto } from '../user/dto';
 
 import { ChatHistoryQueryDto, SendMessageDto } from './dto';
-import { MediaSearchService } from './media-search.service';
 
 @Injectable()
 export class ChatService {
@@ -27,7 +31,7 @@ export class ChatService {
     private readonly listService: ListService,
     @InjectRepository(ChatMessage)
     private readonly chatMessageRepository: Repository<ChatMessage>,
-    private readonly mediaSearchService: MediaSearchService,
+    private readonly tmdbService: TmdbService,
     private readonly i18n: TranslationService,
   ) {}
 
@@ -36,9 +40,10 @@ export class ChatService {
     messageDto: SendMessageDto,
   ): Promise<ChatMessage> {
     const { message } = messageDto;
-    const userLists = await this.listService.findCompletedListSummaries(
-      user.id,
-    );
+    const [userLists, previouslyRecommended] = await Promise.all([
+      this.listService.findCompletedListSummaries(user.id),
+      this.getRecommendedKeys(user.id),
+    ]);
 
     const userChatMessage = this.chatMessageRepository.create({
       userId: user.id,
@@ -53,10 +58,12 @@ export class ChatService {
       limit: 10,
     });
 
-    const aiResponse = await this.aiService.getRecommendations(
-      userLists,
-      chatHistory.results.reverse(),
-    );
+    const aiResponse = await this.aiService.getRecommendations({
+      userId: user.id,
+      lists: userLists,
+      history: chatHistory.results.reverse(),
+      previouslyRecommended,
+    });
 
     if (aiResponse.recommendations.length === 0) {
       const aiChatMessage = this.chatMessageRepository.create({
@@ -71,7 +78,7 @@ export class ChatService {
 
     const mediaItemsResults = await Promise.allSettled(
       aiResponse.recommendations.map((recommendation) =>
-        this.mediaSearchService.resolveMediaItem(recommendation, user.language),
+        this.resolveMediaItem(recommendation, user.language),
       ),
     );
 
@@ -154,5 +161,51 @@ export class ChatService {
 
   async clearChatHistory(userId: string) {
     return this.chatMessageRepository.delete({ userId });
+  }
+
+  private async getRecommendedKeys(userId: string): Promise<Set<string>> {
+    const messages = await this.chatMessageRepository.find({
+      where: {
+        userId,
+        author: MessageAuthor.ASSISTANT,
+        mediaItems: Not(IsNull()),
+      },
+      select: { id: true, mediaItems: true },
+    });
+
+    return new Set(
+      messages.flatMap((chatMessage) =>
+        (chatMessage.mediaItems ?? []).map((item) =>
+          toMediaKey(item.type, item.id),
+        ),
+      ),
+    );
+  }
+
+  private async resolveMediaItem(
+    recommendation: RecommendationItemDto,
+    language: Language,
+  ): Promise<MediaItemRecommendation> {
+    const { tmdbId, type, reason } = recommendation;
+
+    if (type === MediaType.MOVIE) {
+      const movie = await this.tmdbService.movieDetails(tmdbId, language);
+      return {
+        type,
+        id: movie.id,
+        title: movie.title,
+        posterPath: movie.posterPath,
+        reason,
+      };
+    }
+
+    const tvShow = await this.tmdbService.getTVShowDetails(tmdbId, language);
+    return {
+      type,
+      id: tvShow.id,
+      title: tvShow.name,
+      posterPath: tvShow.posterPath,
+      reason,
+    };
   }
 }

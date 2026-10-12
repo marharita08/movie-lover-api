@@ -17,8 +17,8 @@ Backend service for the Movie Lover application — a platform for analyzing you
   - Enrichment with detailed metadata from TMDB API
 
 - **AI Chat**
-  - Movie and TV show recommendations powered by Google Gemini 2.5 Flash
-  - Personalized suggestions based on your imported IMDB lists
+  - Movie and TV show recommendations from a Google Gemini 2.5 Flash agent (LangChain.js / LangGraph) using TMDB and library tools
+  - Personalized suggestions based on your imported IMDB lists, excluding titles already in your lists or recommended before
   - Chat history persistence
 
 - **List Analytics**
@@ -40,7 +40,7 @@ Backend service for the Movie Lover application — a platform for analyzing you
 | ORM | TypeORM |
 | Cache | Redis |
 | Auth | JWT, Google OAuth 2.0 |
-| AI | Google Gemini 2.5 Flash |
+| AI | Google Gemini 2.5 Flash, LangChain.js (LangGraph) |
 | External API | TMDB (The Movie Database) |
 | Email | Brevo |
 | Testing | Jest |
@@ -49,7 +49,7 @@ Backend service for the Movie Lover application — a platform for analyzing you
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 24+
 - PostgreSQL
 - Redis
 
@@ -147,7 +147,7 @@ src/
 ├── entities/          # TypeORM entities
 ├── migrations/        # Database migrations
 ├── modules/
-│   ├── ai/            # Gemini AI integration
+│   ├── ai/            # Recommendation agent and its tools
 │   ├── auth/          # Authentication & authorization
 │   ├── chat/          # AI chat
 │   ├── csv-parser/    # CSV parsing

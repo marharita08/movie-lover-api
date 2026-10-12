@@ -1,7 +1,6 @@
-import {
-  GoogleGenerativeAI,
-  GoogleGenerativeAIFetchError,
-} from '@google/generative-ai';
+import { AIMessage, BaseMessage, HumanMessage } from '@langchain/core/messages';
+import type { ClientTool } from '@langchain/core/tools';
+import { ChatGoogle } from '@langchain/google';
 import {
   BadRequestException,
   HttpException,
@@ -13,252 +12,257 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
+import {
+  createAgent,
+  modelCallLimitMiddleware,
+  modelFallbackMiddleware,
+  modelRetryMiddleware,
+} from 'langchain';
 
 import { geminiConfig } from 'src/config';
-import { messageAuthorToRole } from 'src/const/message-author-to-role';
 import { TranslationKeys } from 'src/const/translations/keys';
-import { ChatMessage, MediaType, MessageAuthor } from 'src/entities';
+import { ChatMessage, MessageAuthor } from 'src/entities';
 
 import { ListSummary } from '../list/dto';
+import { LibraryToolsService } from '../list/library-tools.service';
 import { TranslationService } from '../translation/translation.service';
 
 import {
+  AGENT_DEADLINE_MS,
+  AGENT_MODEL_CALL_LIMIT,
+  AGENT_RECURSION_LIMIT,
   GeminiModel,
-  GENERATE_TIMEOUT_MS,
   MAX_LIST_NAME_LENGTH,
   RETRIES_PER_MODEL,
+  RETRY_BACKOFF_FACTOR,
   RETRY_BASE_DELAY_MS,
   RETRY_MAX_DELAY_MS,
   RETRYABLE_STATUSES,
 } from './const/const';
-import { AIRecommendationItemDto } from './dto/ai-recommendation-item.dto';
 import { AIRecommendationResponseDto } from './dto/ai-recommendation-response.dto';
+import { RecommendationItemDto } from './dto/recommendation-item.dto';
+import { RecommendationRequestDto } from './dto/recommendation-request.dto';
 import {
-  JSON_SEPARATOR,
   LISTS_CONTEXT,
   NO_LISTS_CONTEXT,
   RECOMMENDATIONS_PROMPT,
 } from './prompts/recommendations.prompt';
+import { LibraryAgentToolsService } from './tools/library-agent-tools.service';
+import { RecommendationCollector } from './tools/recommendation-collector';
+import { SeenMediaTracker } from './tools/seen-media-tracker';
+import { TmdbAgentToolsService } from './tools/tmdb-agent-tools.service';
+import { toMediaKey } from './utils/media-key';
 
-interface ModelConfig {
-  name: string;
-  instance: ReturnType<GoogleGenerativeAI['getGenerativeModel']>;
-}
+const ABORT_ERROR_NAMES = new Set(['AbortError', 'TimeoutError']);
 
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);
-  private models: ModelConfig[];
+  private readonly primaryModel: ChatGoogle;
+  private readonly fallbackModel: ChatGoogle;
 
   constructor(
     private readonly i18n: TranslationService,
     @Inject(geminiConfig.KEY)
     private readonly config: ConfigType<typeof geminiConfig>,
+    private readonly tmdbAgentTools: TmdbAgentToolsService,
+    private readonly libraryAgentTools: LibraryAgentToolsService,
+    private readonly libraryToolsService: LibraryToolsService,
   ) {
-    const genAI = new GoogleGenerativeAI(config.apiKey);
-
-    const modelOptions = {
-      generationConfig: {
-        temperature: 0.7,
-        topP: 0.8,
-        topK: 40,
-      },
-      tools: [{ google_search: {} } as any],
-    };
-
-    this.models = [
-      {
-        name: GeminiModel.FLASH,
-        instance: genAI.getGenerativeModel({
-          model: GeminiModel.FLASH,
-          ...modelOptions,
-        }),
-      },
-      {
-        name: GeminiModel.FLASH_LITE,
-        instance: genAI.getGenerativeModel({
-          model: GeminiModel.FLASH_LITE,
-          ...modelOptions,
-        }),
-      },
-    ];
+    this.primaryModel = this.createModel(GeminiModel.FLASH);
+    this.fallbackModel = this.createModel(GeminiModel.FLASH_LITE);
   }
 
   async getRecommendations(
-    userLists: ListSummary[],
-    chatHistory: ChatMessage[] = [],
+    request: RecommendationRequestDto,
   ): Promise<AIRecommendationResponseDto> {
-    const systemPrompt = this.buildSystemPrompt(userLists);
-    const conversationHistory = this.buildConversationHistory(chatHistory);
-
-    const fullText = await this.generateContentWithFallback(
-      conversationHistory,
-      systemPrompt,
+    const tracker = new SeenMediaTracker();
+    const collector = new RecommendationCollector(
+      tracker,
+      request.previouslyRecommended,
+      (tmdbIds) => this.findLibraryKeys(request.userId, tmdbIds),
     );
 
-    return this.parseResponse(fullText);
-  }
+    const tools: ClientTool[] = [
+      ...this.libraryAgentTools.createTools(request.userId, tracker),
+      ...this.tmdbAgentTools.createTools(tracker),
+      collector.createTool(),
+    ];
 
-  private async generateContentWithFallback(
-    contents: Array<{ role: string; parts: Array<any> }>,
-    systemInstruction: string,
-  ): Promise<string> {
-    let lastError: HttpException | undefined;
-
-    for (const model of this.models) {
-      this.logger.debug(`Trying model: ${model.name}`);
-
-      for (let attempt = 1; attempt <= RETRIES_PER_MODEL; attempt++) {
-        try {
-          const text = await this.generateWithTimeout(
-            model,
-            contents,
-            systemInstruction,
-          );
-          this.logger.debug(
-            `Success on model=${model.name} attempt=${attempt}`,
-          );
-          return text;
-        } catch (error) {
-          const mapped = this.mapGeminiError(error, model.name);
-          lastError = mapped;
-
-          const isRetryable = this.isRetryableError(error);
-          const isLastAttempt = attempt === RETRIES_PER_MODEL;
-
-          if (!isRetryable || isLastAttempt) {
-            this.logger.warn(
-              `Model ${model.name} exhausted (retryable=${isRetryable}, attempt=${attempt}).`,
-            );
-            break;
-          }
-
-          const delay = this.calcDelay(attempt);
-          this.logger.warn(
-            `Model ${model.name} attempt=${attempt} failed — retrying in ${delay}ms`,
-          );
-          await this.sleep(delay);
-        }
-      }
-    }
-
-    throw (
-      lastError ??
-      new InternalServerErrorException(
-        this.i18n.t(TranslationKeys.ERROR_AI_UNEXPECTED_ERROR),
-      )
-    );
-  }
-
-  private async generateWithTimeout(
-    model: ModelConfig,
-    contents: Array<{ role: string; parts: Array<any> }>,
-    systemInstruction: string,
-  ): Promise<string> {
-    let timeoutHandle: NodeJS.Timeout | undefined;
-
-    const generatePromise = model.instance.generateContent({
-      contents,
-      systemInstruction,
-    });
-
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutHandle = setTimeout(
-        () =>
-          reject(
-            new GoogleGenerativeAIFetchError(
-              `Request to ${model.name} timed out after ${GENERATE_TIMEOUT_MS}ms`,
-              HttpStatus.SERVICE_UNAVAILABLE,
-              'timeout',
-            ),
-          ),
-        GENERATE_TIMEOUT_MS,
-      );
+    const agent = createAgent({
+      model: this.primaryModel,
+      tools,
+      systemPrompt: this.buildSystemPrompt(request.lists),
+      middleware: [
+        modelCallLimitMiddleware({
+          runLimit: AGENT_MODEL_CALL_LIMIT,
+          exitBehavior: 'error',
+        }),
+        modelFallbackMiddleware(this.fallbackModel),
+        modelRetryMiddleware({
+          maxRetries: RETRIES_PER_MODEL,
+          retryOn: (error) => this.isRetryableError(error),
+          backoffFactor: RETRY_BACKOFF_FACTOR,
+          initialDelayMs: RETRY_BASE_DELAY_MS,
+          maxDelayMs: RETRY_MAX_DELAY_MS,
+          jitter: true,
+          onFailure: 'error',
+        }),
+      ],
     });
 
     try {
-      const result = await Promise.race([generatePromise, timeoutPromise]);
-      return result.response.text();
-    } finally {
-      clearTimeout(timeoutHandle);
+      const result = await agent.invoke(
+        { messages: this.buildConversationHistory(request.history) },
+        {
+          signal: AbortSignal.timeout(AGENT_DEADLINE_MS),
+          recursionLimit: AGENT_RECURSION_LIMIT,
+        },
+      );
+
+      return this.buildResponse(result.messages, collector.recommendations);
+    } catch (error) {
+      const recommendations = collector.recommendations;
+
+      if (recommendations.length > 0) {
+        this.logger.warn(
+          'Agent failed after submitting recommendations, returning them with default text',
+          error,
+        );
+        return {
+          text: this.i18n.t(TranslationKeys.CHAT_RECOMMENDATIONS_DEFAULT_TEXT),
+          recommendations,
+        };
+      }
+
+      throw this.mapAgentError(error);
     }
   }
 
-  private calcDelay(attempt: number): number {
-    const base = RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
-    const jitter = Math.random() * 500;
-    return Math.min(base + jitter, RETRY_MAX_DELAY_MS);
+  private createModel(model: GeminiModel): ChatGoogle {
+    return new ChatGoogle({
+      model,
+      apiKey: this.config.apiKey,
+      temperature: 0.7,
+      topP: 0.8,
+      topK: 40,
+      maxRetries: 0,
+    });
   }
 
-  private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  private async findLibraryKeys(
+    userId: string,
+    tmdbIds: number[],
+  ): Promise<Set<string>> {
+    const items = await this.libraryToolsService.checkInLibrary(userId, {
+      tmdbIds,
+    });
+
+    return new Set(
+      items
+        .filter((item) => item.tmdbId !== null)
+        .map((item) => toMediaKey(item.type, item.tmdbId!)),
+    );
+  }
+
+  private buildResponse(
+    messages: BaseMessage[],
+    recommendations: RecommendationItemDto[],
+  ): AIRecommendationResponseDto {
+    const lastMessage = messages.at(-1);
+    const text =
+      lastMessage && AIMessage.isInstance(lastMessage)
+        ? lastMessage.text.trim()
+        : '';
+
+    if (text) {
+      return { text, recommendations };
+    }
+
+    if (recommendations.length > 0) {
+      return {
+        text: this.i18n.t(TranslationKeys.CHAT_RECOMMENDATIONS_DEFAULT_TEXT),
+        recommendations,
+      };
+    }
+
+    this.logger.error('Agent finished without a text reply');
+    throw new InternalServerErrorException(
+      this.i18n.t(TranslationKeys.ERROR_AI_UNEXPECTED_ERROR),
+    );
+  }
+
+  private getStatusCode(error: unknown): number | undefined {
+    if (error && typeof error === 'object' && 'statusCode' in error) {
+      const { statusCode } = error;
+      return typeof statusCode === 'number' ? statusCode : undefined;
+    }
+    return undefined;
   }
 
   private isRetryableError(error: unknown): boolean {
-    if (error instanceof GoogleGenerativeAIFetchError) {
-      return RETRYABLE_STATUSES.has(error.status as HttpStatus);
-    }
-    return false;
+    const status = this.getStatusCode(error);
+    return status !== undefined && RETRYABLE_STATUSES.has(status);
   }
 
-  private mapGeminiError(error: unknown, modelName: string): HttpException {
-    if (error instanceof GoogleGenerativeAIFetchError) {
-      const status = error.status;
+  private mapAgentError(error: unknown): HttpException {
+    const name = error instanceof Error ? error.name : undefined;
+    const message = error instanceof Error ? error.message : '';
+    const status = this.getStatusCode(error);
 
-      if (status === HttpStatus.TOO_MANY_REQUESTS) {
-        this.logger.warn(`[${modelName}] Rate limit exceeded`);
-        return new HttpException(
-          this.i18n.t(TranslationKeys.ERROR_AI_RATE_LIMIT),
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
-      }
-
-      if (status === HttpStatus.BAD_REQUEST) {
-        const isSafetyBlock = error.message?.toLowerCase().includes('safety');
-        if (isSafetyBlock) {
-          this.logger.warn(`[${modelName}] Request blocked by safety filters`);
-          return new BadRequestException(
-            this.i18n.t(TranslationKeys.ERROR_AI_SAFETY_BLOCK),
-          );
-        }
-        this.logger.error(`[${modelName}] Bad request`, error.message);
-        return new InternalServerErrorException(
-          this.i18n.t(TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE),
-        );
-      }
-
-      if (
-        status === HttpStatus.UNAUTHORIZED ||
-        status === HttpStatus.FORBIDDEN
-      ) {
-        this.logger.error(
-          `[${modelName}] Auth error (${status}) — check GEMINI_API_KEY`,
-        );
-        return new InternalServerErrorException(
-          this.i18n.t(TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE),
-        );
-      }
-
-      if (
-        status === HttpStatus.INTERNAL_SERVER_ERROR ||
-        status === HttpStatus.SERVICE_UNAVAILABLE
-      ) {
-        this.logger.error(`[${modelName}] Server error (${status})`);
-        return new ServiceUnavailableException(
-          this.i18n.t(TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE),
-        );
-      }
-
-      this.logger.error(
-        `[${modelName}] Unhandled error (${status})`,
-        error.message,
-      );
-      return new InternalServerErrorException(
-        this.i18n.t(TranslationKeys.ERROR_AI_UNEXPECTED_ERROR),
+    if (name === 'PromptBlockedError') {
+      this.logger.warn('Request blocked by safety filters');
+      return new BadRequestException(
+        this.i18n.t(TranslationKeys.ERROR_AI_SAFETY_BLOCK),
       );
     }
 
-    this.logger.error(`[${modelName}] Unexpected error`, error);
+    if (name && ABORT_ERROR_NAMES.has(name)) {
+      this.logger.error(`Agent timed out after ${AGENT_DEADLINE_MS}ms`);
+      return new ServiceUnavailableException(
+        this.i18n.t(TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE),
+      );
+    }
+
+    if (status === HttpStatus.TOO_MANY_REQUESTS) {
+      this.logger.warn('Rate limit exceeded');
+      return new HttpException(
+        this.i18n.t(TranslationKeys.ERROR_AI_RATE_LIMIT),
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    if (status === HttpStatus.BAD_REQUEST) {
+      if (message.toLowerCase().includes('safety')) {
+        this.logger.warn('Request blocked by safety filters');
+        return new BadRequestException(
+          this.i18n.t(TranslationKeys.ERROR_AI_SAFETY_BLOCK),
+        );
+      }
+      this.logger.error('Bad request', message);
+      return new InternalServerErrorException(
+        this.i18n.t(TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE),
+      );
+    }
+
+    if (status === HttpStatus.UNAUTHORIZED || status === HttpStatus.FORBIDDEN) {
+      this.logger.error(`Auth error (${status}) — check GEMINI_API_KEY`);
+      return new InternalServerErrorException(
+        this.i18n.t(TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE),
+      );
+    }
+
+    if (
+      status === HttpStatus.INTERNAL_SERVER_ERROR ||
+      status === HttpStatus.SERVICE_UNAVAILABLE
+    ) {
+      this.logger.error(`Server error (${status})`);
+      return new ServiceUnavailableException(
+        this.i18n.t(TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE),
+      );
+    }
+
+    this.logger.error('Unexpected agent error', error);
     return new InternalServerErrorException(
       this.i18n.t(TranslationKeys.ERROR_AI_UNEXPECTED_ERROR),
     );
@@ -297,91 +301,23 @@ export class AiService {
       .slice(0, MAX_LIST_NAME_LENGTH);
   }
 
-  private buildConversationHistory(
-    chatHistory: ChatMessage[],
-  ): Array<{ role: string; parts: Array<{ text: string }> }> {
+  private buildConversationHistory(chatHistory: ChatMessage[]): BaseMessage[] {
     return chatHistory.map((message) => {
+      if (message.author === MessageAuthor.USER) {
+        return new HumanMessage(message.text);
+      }
+
       let messageText = message.text;
 
-      if (
-        message.author === MessageAuthor.ASSISTANT &&
-        message.mediaItems &&
-        message.mediaItems.length > 0
-      ) {
+      if (message.mediaItems && message.mediaItems.length > 0) {
         const recommendationsList = message.mediaItems
-          .map((item) => `- ${item.title} (${item.type})`)
+          .map((item) => `- ${item.title} (${item.type}, TMDB id ${item.id})`)
           .join('\n');
 
         messageText += `\n\nRecommended:\n${recommendationsList}`;
       }
 
-      return {
-        role: messageAuthorToRole[message.author],
-        parts: [{ text: messageText }],
-      };
-    });
-  }
-
-  private parseResponse(fullText: string): AIRecommendationResponseDto {
-    const separatorIndex = fullText.indexOf(JSON_SEPARATOR);
-
-    if (separatorIndex === -1) {
-      this.logger.warn(
-        'Response does not contain expected separator, returning text-only response',
-      );
-      return { text: fullText.trim(), recommendations: [] };
-    }
-
-    const textResponse = fullText.slice(0, separatorIndex).trim();
-    const jsonPart = fullText
-      .slice(separatorIndex + JSON_SEPARATOR.length)
-      .trim();
-
-    try {
-      const cleanJson = jsonPart
-        .replace(/```(?:json)?\s*([\s\S]*?)\s*```/, '$1')
-        .trim();
-      const parsed = JSON.parse(cleanJson) as unknown[];
-
-      return {
-        text: textResponse,
-        recommendations: this.validateRecommendations(parsed),
-      };
-    } catch (error) {
-      this.logger.error('Error parsing AI response JSON', error);
-      throw new InternalServerErrorException(
-        this.i18n.t(TranslationKeys.ERROR_AI_RESPONSE_PARSE_FAILED),
-      );
-    }
-  }
-
-  private validateRecommendations(
-    recommendations: any[],
-  ): AIRecommendationItemDto[] {
-    if (!Array.isArray(recommendations)) {
-      throw new Error('Recommendations is not an array');
-    }
-
-    return recommendations.map((rec, index) => {
-      if (!rec.title || !rec.type) {
-        throw new Error(
-          `Invalid recommendation at index ${index}: missing required fields`,
-        );
-      }
-
-      if (rec.type !== MediaType.MOVIE && rec.type !== MediaType.TV) {
-        this.logger.warn(
-          `Invalid media type "${rec.type}" at index ${index}, defaulting to movie`,
-        );
-        rec.type = MediaType.MOVIE;
-      }
-
-      return {
-        title: rec.title,
-        original_title: rec.original_title || rec.title,
-        year: rec.year || null,
-        type: rec.type as MediaType,
-      };
+      return new AIMessage(messageText);
     });
   }
 }
