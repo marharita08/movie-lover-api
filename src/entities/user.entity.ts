@@ -2,7 +2,6 @@ import { Column, Entity, OneToMany } from 'typeorm';
 
 import { BaseEntity } from './base.entity';
 import { ChatMessage } from './chat-message.entity';
-import { File } from './file.entity';
 import { List } from './list.entity';
 
 export enum Language {
@@ -35,9 +34,6 @@ export class User extends BaseEntity {
 
   @Column({ type: 'varchar', length: 255, default: Language.ENGLISH })
   language: Language;
-
-  @OneToMany(() => File, (file) => file.user)
-  files: File[];
 
   @OneToMany(() => List, (list) => list.user)
   lists: List[];

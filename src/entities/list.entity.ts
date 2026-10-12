@@ -1,14 +1,6 @@
-import {
-  Column,
-  Entity,
-  JoinColumn,
-  ManyToOne,
-  OneToMany,
-  OneToOne,
-} from 'typeorm';
+import { Column, Entity, JoinColumn, ManyToOne, OneToMany } from 'typeorm';
 
 import { BaseEntity } from './base.entity';
-import { File } from './file.entity';
 import { ListMediaItem } from './list-media-item.entity';
 import { User } from './user.entity';
 
@@ -22,9 +14,6 @@ export enum ListStatus {
 export class List extends BaseEntity {
   @Column()
   name: string;
-
-  @Column()
-  fileId: string;
 
   @Column()
   userId: string;
@@ -41,10 +30,6 @@ export class List extends BaseEntity {
 
   @Column({ nullable: true })
   errorMessage: string;
-
-  @OneToOne(() => File, { onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'fileId' })
-  file: File;
 
   @ManyToOne(() => User, (user) => user.lists, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'userId' })

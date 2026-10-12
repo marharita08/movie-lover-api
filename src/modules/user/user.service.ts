@@ -4,7 +4,6 @@ import { Repository } from 'typeorm';
 
 import { TranslationKeys } from 'src/const/translations/keys';
 import { User } from 'src/entities';
-import { FileService } from 'src/modules/file/file.service';
 import { TranslationService } from 'src/modules/translation/translation.service';
 
 import { CreateUserDto, UpdateUserDto, UserDto } from './dto';
@@ -14,7 +13,6 @@ export class UserService {
   constructor(
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
-    private readonly fileService: FileService,
     private readonly i18n: TranslationService,
   ) {}
 
@@ -85,7 +83,6 @@ export class UserService {
         this.i18n.t(TranslationKeys.ERROR_USER_NOT_FOUND),
       );
     }
-    await this.fileService.deleteByUserId(id);
     await this.userRepository.remove(user);
   }
 }

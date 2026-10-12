@@ -8,4 +8,5 @@ export * from './imdb-row';
 export * from './library-item';
 export * from './library-scope';
 export * from './library-stats';
+export * from './list-summary';
 export * from './query-library.dto';

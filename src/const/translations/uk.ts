@@ -31,9 +31,6 @@ export const uk: Record<TranslationKeys, string> = {
   [TranslationKeys.VALIDATION_FAILED]: 'Помилка валідації. {details}',
   [TranslationKeys.VALIDATION_FAILED_ROWS]:
     'Помилка валідації щонайменше у {count} рядках. Перші помилки - {details}. Будь ласка, виправте помилки та спробуйте знову.',
-  [TranslationKeys.ERROR_FILE_NOT_FOUND]: 'Файл не знайдено',
-  [TranslationKeys.ERROR_FILE_NOT_FOUND_OR_ACCESS_DENIED]:
-    'Файл не знайдено або доступ заборонено',
   [TranslationKeys.ERROR_LIST_NOT_FOUND]: 'Список з ID {id} не знайдено',
   [TranslationKeys.ERROR_LIST_STILL_PROCESSING]:
     'Список ще обробляється. Будь ласка, спробуйте пізніше.',
@@ -61,10 +58,6 @@ export const uk: Record<TranslationKeys, string> = {
   [TranslationKeys.ERROR_USER_NOT_FOUND]: 'Користувача не знайдено',
   [TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE]:
     'Служба штучного інтелекту тимчасово недоступна. Будь ласка, спробуйте пізніше.',
-  [TranslationKeys.ERROR_LIST_FILE_DOWNLOAD_FAILED]:
-    'Не вдалось завантажити файл списку. Будь ласка, спробуйте ще раз.',
-  [TranslationKeys.ERROR_LIST_FILE_UPLOAD_FAILED]:
-    'Не вдалось обробити файл списку. Будь ласка, спробуйте ще раз.',
   [TranslationKeys.ERROR_AI_RESPONSE_PARSE_FAILED]:
     'Не вдалось обробити рекомендації. Будь ласка, спробуйте ще раз.',
   [TranslationKeys.ERROR_AI_RATE_LIMIT]:

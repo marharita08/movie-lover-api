@@ -24,7 +24,6 @@
     "migration:run:prod": "typeorm migration:run -d dist/data-source.js"
   },
   "dependencies": {
-    "@google-cloud/storage": "^7.19.0",
     "@google/generative-ai": "^0.24.1",
     "@keyv/redis": "^5.1.6",
     "@nestjs/bullmq": "^11.0.5",
@@ -49,6 +48,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.3",
     "cookie-parser": "^1.4.7",
+    "google-auth-library": "^9.15.1",
     "helmet": "^8.3.0",
     "joi": "^18.2.3",
     "keyv": "^5.6.0",

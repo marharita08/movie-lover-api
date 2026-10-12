@@ -1,8 +1,5 @@
 import { HttpStatus } from '@nestjs/common';
 
-export const FILE_PROCESSING_TIMEOUT_MS = 60_000;
-export const FILE_PROCESSING_POLL_INTERVAL_MS = 1_000;
-
 export const RETRIES_PER_MODEL = 3;
 export const RETRY_BASE_DELAY_MS = 1_000;
 export const RETRY_MAX_DELAY_MS = 15_000;

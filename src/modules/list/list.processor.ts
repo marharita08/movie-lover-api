@@ -18,7 +18,7 @@ export class ListProcessor extends WorkerHost {
   }
 
   async process(job: Job<ListProcessingJobData>): Promise<void> {
-    await this.listService.processList(job.data.listId);
+    await this.listService.processList(job.data.listId, job.data.rows);
   }
 
   @OnWorkerEvent('failed')

@@ -7,7 +7,6 @@ import { NodeEnv } from 'src/config/node-env.enum';
 import { INVALID_WHERE_VALUES_BEHAVIOR } from 'src/const/invalid-where-values-behavior';
 import {
   ChatMessage,
-  File,
   List,
   ListMediaItem,
   MediaItem,
@@ -40,7 +39,6 @@ import {
           Otp,
           ResetPasswordToken,
           Session,
-          File,
           List,
           ListMediaItem,
           MediaItem,

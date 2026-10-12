@@ -4,11 +4,16 @@ import {
   Delete,
   Get,
   Param,
+  ParseFilePipe,
   ParseUUIDPipe,
   Post,
   Query,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 
+import { MAX_UPLOAD_FILE_SIZE_BYTES } from 'src/const/max-upload-file-size';
 import { GetUser } from 'src/modules/auth/decorators';
 
 import { UserDto } from '../user/dto';
@@ -22,6 +27,7 @@ import {
 } from './dto';
 import { ListService } from './list.service';
 import { ListAnalyticsService } from './list-analytics.service';
+import { CsvFileValidator } from './validators/csv-file.validator';
 
 @Controller('list')
 export class ListController {
@@ -31,8 +37,22 @@ export class ListController {
   ) {}
 
   @Post()
-  create(@Body() dto: CreateListDto, @GetUser() user: UserDto) {
-    return this.listService.create(dto, user);
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_UPLOAD_FILE_SIZE_BYTES },
+    }),
+  )
+  create(
+    @Body() dto: CreateListDto,
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [new CsvFileValidator()],
+      }),
+    )
+    file: Express.Multer.File,
+    @GetUser() user: UserDto,
+  ) {
+    return this.listService.create(dto, file, user);
   }
 
   @Get()

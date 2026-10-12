@@ -10,7 +10,7 @@ const makeJob = (
   attempts = 3,
 ): Job<ListProcessingJobData> =>
   ({
-    data: { listId: 'list-uuid' },
+    data: { listId: 'list-uuid', rows: [{ Const: 'tt1' }] },
     attemptsMade,
     opts: { attempts },
   }) as Job<ListProcessingJobData>;
@@ -44,21 +44,23 @@ describe('ListProcessor', () => {
   it('should process the list from job data', async () => {
     await processor.process(makeJob(0));
 
-    expect(listService.processList).toHaveBeenCalledWith('list-uuid');
+    expect(listService.processList).toHaveBeenCalledWith('list-uuid', [
+      { Const: 'tt1' },
+    ]);
   });
 
   it('should not mark list as failed when retries remain', async () => {
-    await processor.onFailed(makeJob(1), new Error('GCS unavailable'));
+    await processor.onFailed(makeJob(1), new Error('TMDB unavailable'));
 
     expect(listService.markProcessingFailed).not.toHaveBeenCalled();
   });
 
   it('should mark list as failed after the last attempt', async () => {
-    await processor.onFailed(makeJob(3), new Error('GCS unavailable'));
+    await processor.onFailed(makeJob(3), new Error('TMDB unavailable'));
 
     expect(listService.markProcessingFailed).toHaveBeenCalledWith(
       'list-uuid',
-      'GCS unavailable',
+      'TMDB unavailable',
     );
   });
 

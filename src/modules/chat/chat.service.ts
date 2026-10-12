@@ -5,7 +5,6 @@ import { Repository } from 'typeorm';
 import { TranslationKeys } from 'src/const/translations/keys';
 import {
   ChatMessage,
-  ListStatus,
   MediaItemRecommendation,
   MessageAuthor,
 } from 'src/entities';
@@ -37,8 +36,7 @@ export class ChatService {
     messageDto: SendMessageDto,
   ): Promise<ChatMessage> {
     const { message } = messageDto;
-    const userLists = await this.listService.findAll(
-      { status: ListStatus.COMPLETED, page: 1, limit: 10 },
+    const userLists = await this.listService.findCompletedListSummaries(
       user.id,
     );
 
@@ -56,7 +54,7 @@ export class ChatService {
     });
 
     const aiResponse = await this.aiService.getRecommendations(
-      userLists.results,
+      userLists,
       chatHistory.results.reverse(),
     );
 

@@ -16,9 +16,33 @@ export class AddMediaItemMetadata1791302400000 implements MigrationInterface {
     await queryRunner.query(
       `ALTER TABLE "media_item" ADD "originalLanguage" character varying`,
     );
+    await queryRunner.query(
+      `ALTER TABLE "list" DROP CONSTRAINT "FK_7b6bb1c6fea7215a42217d03c49"`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "list" DROP CONSTRAINT "REL_7b6bb1c6fea7215a42217d03c4"`,
+    );
+    await queryRunner.query(`ALTER TABLE "list" DROP COLUMN "fileId"`);
+    await queryRunner.query(
+      `ALTER TABLE "file" DROP CONSTRAINT "FK_b2d8e683f020f61115edea206b3"`,
+    );
+    await queryRunner.query(`DROP TABLE "file"`);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(
+      `CREATE TABLE "file" ("id" uuid NOT NULL DEFAULT uuid_generate_v4(), "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "updatedAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "name" character varying NOT NULL, "key" character varying NOT NULL, "url" character varying NOT NULL, "type" character varying NOT NULL, "size" integer NOT NULL, "userId" uuid, CONSTRAINT "PK_36b46d232307066b3a2c9ea3a1d" PRIMARY KEY ("id"))`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "file" ADD CONSTRAINT "FK_b2d8e683f020f61115edea206b3" FOREIGN KEY ("userId") REFERENCES "user"("id") ON DELETE SET NULL ON UPDATE NO ACTION`,
+    );
+    await queryRunner.query(`ALTER TABLE "list" ADD "fileId" uuid`);
+    await queryRunner.query(
+      `ALTER TABLE "list" ADD CONSTRAINT "REL_7b6bb1c6fea7215a42217d03c4" UNIQUE ("fileId")`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "list" ADD CONSTRAINT "FK_7b6bb1c6fea7215a42217d03c49" FOREIGN KEY ("fileId") REFERENCES "file"("id") ON DELETE CASCADE ON UPDATE NO ACTION`,
+    );
     await queryRunner.query(
       `ALTER TABLE "media_item" DROP COLUMN "originalLanguage"`,
     );

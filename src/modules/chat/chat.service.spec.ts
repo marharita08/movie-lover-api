@@ -3,13 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { TranslationKeys } from 'src/const/translations/keys';
-import {
-  ChatMessage,
-  List,
-  ListStatus,
-  MediaType,
-  MessageAuthor,
-} from 'src/entities';
+import { ChatMessage, MediaType, MessageAuthor } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
 
 import { AiService } from '../ai/ai.service';
@@ -28,14 +22,7 @@ describe('ChatService', () => {
   const mockUserId = 'user-uuid';
   const mockUser = { id: mockUserId, language: 'en-US' };
 
-  const mockLists = {
-    results: [
-      { id: 'list-1', name: 'My Movies', status: ListStatus.COMPLETED } as List,
-    ],
-    totalPages: 1,
-    page: 1,
-    totalResults: 1,
-  };
+  const mockLists = [{ name: 'My Movies', totalItems: 3 }];
 
   const mockHistoryMessage = {
     id: 'msg-1',
@@ -57,7 +44,7 @@ describe('ChatService', () => {
         },
         {
           provide: ListService,
-          useValue: { findAll: jest.fn() },
+          useValue: { findCompletedListSummaries: jest.fn() },
         },
         {
           provide: getRepositoryToken(ChatMessage),
@@ -87,7 +74,7 @@ describe('ChatService', () => {
 
   describe('processUserMessage', () => {
     beforeEach(() => {
-      listService.findAll.mockResolvedValue(mockLists);
+      listService.findCompletedListSummaries.mockResolvedValue(mockLists);
       chatMessageRepository.create.mockImplementation(
         (data: any) => data as ChatMessage,
       );
@@ -133,15 +120,13 @@ describe('ChatService', () => {
         mediaItems: null,
       });
 
-      expect(listService.findAll).toHaveBeenCalledWith(
-        { status: ListStatus.COMPLETED, page: 1, limit: 10 },
+      expect(listService.findCompletedListSummaries).toHaveBeenCalledWith(
         mockUserId,
       );
 
-      expect(aiService.getRecommendations).toHaveBeenCalledWith(
-        mockLists.results,
-        [mockHistoryMessage],
-      );
+      expect(aiService.getRecommendations).toHaveBeenCalledWith(mockLists, [
+        mockHistoryMessage,
+      ]);
 
       expect(mediaSearchService.resolveMediaItem).toHaveBeenCalledWith(
         mockAiResponse.recommendations[0],

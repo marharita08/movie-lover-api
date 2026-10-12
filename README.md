@@ -43,7 +43,6 @@ Backend service for the Movie Lover application — a platform for analyzing you
 | AI | Google Gemini 2.5 Flash |
 | External API | TMDB (The Movie Database) |
 | Email | Brevo |
-| File Storage | Google Cloud Storage |
 | Testing | Jest |
 
 ## Getting Started
@@ -91,12 +90,6 @@ DB_NAME=movie-lover
 # TMDB
 TMDB_URL=https://api.themoviedb.org/3/
 TMDB_TOKEN=your_tmdb_token
-
-# Google Cloud Storage
-GCP_PROJECT_ID=your_project_id
-GCP_BUCKET_NAME=your_bucket_name
-GCP_CLIENT_EMAIL=your_client_email
-GCP_PRIVATE_KEY=your_private_key
 
 # Redis
 REDIS_HOST=localhost
@@ -159,7 +152,6 @@ src/
 │   ├── chat/          # AI chat
 │   ├── csv-parser/    # CSV parsing
 │   ├── email/         # Email service
-│   ├── file/          # File upload & storage
 │   ├── hash/          # Password hashing
 │   ├── list/          # IMDB list management & analytics
 │   ├── list-media-item/
@@ -168,7 +160,6 @@ src/
 │   ├── otp/           # One-time passwords
 │   ├── person/        # People (actors, directors)
 │   ├── reset-password-token/
-│   ├── storage/       # Google Cloud Storage integration
 │   ├── tmdb/          # TMDB API integration
 │   ├── typeorm/       # Database configuration
 │   └── user/          # User management

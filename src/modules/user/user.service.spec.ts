@@ -4,7 +4,6 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { User } from 'src/entities';
-import { FileService } from 'src/modules/file/file.service';
 import { TranslationService } from 'src/modules/translation/translation.service';
 
 import { UserService } from './user.service';
@@ -13,10 +12,6 @@ const mockUserRepository = () => ({
   findOne: jest.fn(),
   create: jest.fn(),
   remove: jest.fn(),
-});
-
-const mockFileService = () => ({
-  deleteByUserId: jest.fn(),
 });
 
 const makeUser = (overrides: Partial<User> = {}): User =>
@@ -32,7 +27,6 @@ const makeUser = (overrides: Partial<User> = {}): User =>
 describe('UserService', () => {
   let service: UserService;
   let userRepository: jest.Mocked<Repository<User>>;
-  let fileService: jest.Mocked<FileService>;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -43,13 +37,11 @@ describe('UserService', () => {
           useValue: { t: jest.fn((key: string) => key) },
         },
         { provide: getRepositoryToken(User), useFactory: mockUserRepository },
-        { provide: FileService, useFactory: mockFileService },
       ],
     }).compile();
 
     service = module.get(UserService);
     userRepository = module.get(getRepositoryToken(User));
-    fileService = module.get(FileService);
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -167,15 +159,13 @@ describe('UserService', () => {
   });
 
   describe('delete', () => {
-    it('should delete user files and user itself', async () => {
+    it('should delete the user', async () => {
       const user = makeUser();
       userRepository.findOne.mockResolvedValue(user);
-      fileService.deleteByUserId.mockResolvedValue(undefined);
       userRepository.remove.mockResolvedValue(user);
 
       await service.delete('uuid-1');
 
-      expect(fileService.deleteByUserId).toHaveBeenCalledWith('uuid-1');
       expect(userRepository.remove).toHaveBeenCalledWith(user);
     });
 
@@ -185,7 +175,7 @@ describe('UserService', () => {
       await expect(service.delete('not-exist')).rejects.toThrow(
         NotFoundException,
       );
-      expect(fileService.deleteByUserId).not.toHaveBeenCalled();
+      expect(userRepository.remove).not.toHaveBeenCalled();
     });
   });
 });

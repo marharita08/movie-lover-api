@@ -2,7 +2,6 @@ import {
   GoogleGenerativeAI,
   GoogleGenerativeAIFetchError,
 } from '@google/generative-ai';
-import { FileState, GoogleAIFileManager } from '@google/generative-ai/server';
 import {
   BadRequestException,
   HttpException,
@@ -14,21 +13,16 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
-import * as fs from 'fs/promises';
-import * as os from 'os';
-import * as path from 'path';
 
 import { geminiConfig } from 'src/config';
 import { messageAuthorToRole } from 'src/const/message-author-to-role';
 import { TranslationKeys } from 'src/const/translations/keys';
-import { ChatMessage, List, MediaType, MessageAuthor } from 'src/entities';
+import { ChatMessage, MediaType, MessageAuthor } from 'src/entities';
 
-import { StorageService } from '../storage/storage.service';
+import { ListSummary } from '../list/dto';
 import { TranslationService } from '../translation/translation.service';
 
 import {
-  FILE_PROCESSING_POLL_INTERVAL_MS,
-  FILE_PROCESSING_TIMEOUT_MS,
   GeminiModel,
   GENERATE_TIMEOUT_MS,
   MAX_LIST_NAME_LENGTH,
@@ -41,16 +35,10 @@ import { AIRecommendationItemDto } from './dto/ai-recommendation-item.dto';
 import { AIRecommendationResponseDto } from './dto/ai-recommendation-response.dto';
 import {
   JSON_SEPARATOR,
-  LISTS_CONTEXT_NO_FILES,
-  LISTS_CONTEXT_WITH_FILES,
+  LISTS_CONTEXT,
+  NO_LISTS_CONTEXT,
   RECOMMENDATIONS_PROMPT,
 } from './prompts/recommendations.prompt';
-
-interface UploadedFile {
-  uri: string;
-  name: string;
-  listName: string;
-}
 
 interface ModelConfig {
   name: string;
@@ -60,17 +48,14 @@ interface ModelConfig {
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);
-  private fileManager: GoogleAIFileManager;
   private models: ModelConfig[];
 
   constructor(
-    private storageService: StorageService,
     private readonly i18n: TranslationService,
     @Inject(geminiConfig.KEY)
     private readonly config: ConfigType<typeof geminiConfig>,
   ) {
     const genAI = new GoogleGenerativeAI(config.apiKey);
-    this.fileManager = new GoogleAIFileManager(config.apiKey);
 
     const modelOptions = {
       generationConfig: {
@@ -100,31 +85,18 @@ export class AiService {
   }
 
   async getRecommendations(
-    userLists: List[],
+    userLists: ListSummary[],
     chatHistory: ChatMessage[] = [],
   ): Promise<AIRecommendationResponseDto> {
-    let uploadedFiles: UploadedFile[] = [];
+    const systemPrompt = this.buildSystemPrompt(userLists);
+    const conversationHistory = this.buildConversationHistory(chatHistory);
 
-    try {
-      uploadedFiles = await this.uploadListFiles(userLists);
+    const fullText = await this.generateContentWithFallback(
+      conversationHistory,
+      systemPrompt,
+    );
 
-      const systemPrompt = this.buildSystemPromptWithFiles(userLists);
-
-      const conversationHistory = this.buildConversationHistory(chatHistory);
-      const contentsWithFiles = this.addFilesToHistory(
-        conversationHistory,
-        uploadedFiles,
-      );
-
-      const fullText = await this.generateContentWithFallback(
-        contentsWithFiles,
-        systemPrompt,
-      );
-
-      return this.parseResponse(fullText);
-    } finally {
-      await this.cleanupGeminiFiles(uploadedFiles);
-    }
+    return this.parseResponse(fullText);
   }
 
   private async generateContentWithFallback(
@@ -292,123 +264,14 @@ export class AiService {
     );
   }
 
-  private async uploadListFiles(userLists: List[]): Promise<UploadedFile[]> {
-    const uploadPromises = userLists.map(async (list) => {
-      const listName = this.sanitizeListName(list.name);
-
-      try {
-        let csvContent: string;
-        try {
-          csvContent = await this.storageService.downloadFile(list.file.key);
-        } catch (error) {
-          this.logger.error(
-            `Failed to download file for list ${list.name}:`,
-            error,
-          );
-          throw new InternalServerErrorException(
-            this.i18n.t(TranslationKeys.ERROR_LIST_FILE_DOWNLOAD_FAILED),
-          );
-        }
-
-        const tempFileName = `temp-${list.id}-${Date.now()}.csv`;
-        const tempFilePath = path.join(os.tmpdir(), tempFileName);
-
-        this.logger.debug(`Writing temp file to: ${tempFilePath}`);
-        await fs.writeFile(tempFilePath, csvContent, 'utf-8');
-
-        let uploadResponse;
-        try {
-          uploadResponse = await this.fileManager.uploadFile(tempFilePath, {
-            mimeType: 'text/csv',
-            displayName: listName,
-          });
-        } catch (error) {
-          this.logger.error(
-            `Failed to upload file for list ${list.name}:`,
-            error,
-          );
-          throw new InternalServerErrorException(
-            this.i18n.t(TranslationKeys.ERROR_LIST_FILE_UPLOAD_FAILED),
-          );
-        }
-
-        const file = await this.waitForFileProcessing(
-          uploadResponse.file.name as string,
-          list.name,
-        );
-
-        await fs.unlink(tempFilePath).catch((err) => {
-          this.logger.warn(`Failed to delete temp file ${tempFilePath}:`, err);
-        });
-
-        this.logger.debug(`Uploaded file to Gemini: ${list.name}`);
-
-        return { uri: file.uri, name: file.name, listName };
-      } catch (error) {
-        this.logger.error(
-          `Failed to process file for list ${list.name}:`,
-          error,
-        );
-        throw error;
-      }
-    });
-
-    return Promise.all(uploadPromises);
-  }
-
-  private async waitForFileProcessing(fileName: string, listName: string) {
-    const deadline = Date.now() + FILE_PROCESSING_TIMEOUT_MS;
-
-    let file = await this.fileManager.getFile(fileName);
-
-    while (file.state === FileState.PROCESSING) {
-      if (Date.now() >= deadline) {
-        throw new InternalServerErrorException(
-          this.i18n.t(TranslationKeys.ERROR_LIST_FILE_UPLOAD_FAILED),
-        );
-      }
-      await this.sleep(FILE_PROCESSING_POLL_INTERVAL_MS);
-      file = await this.fileManager.getFile(fileName);
-    }
-
-    if (file.state === FileState.FAILED) {
-      this.logger.error(`Gemini file processing failed for list: ${listName}`);
-      throw new InternalServerErrorException(
-        this.i18n.t(TranslationKeys.ERROR_LIST_FILE_UPLOAD_FAILED),
-      );
-    }
-
-    return file;
-  }
-
-  private async cleanupGeminiFiles(
-    uploadedFiles: UploadedFile[],
-  ): Promise<void> {
-    if (uploadedFiles.length === 0) return;
-
-    await Promise.all(
-      uploadedFiles.map(async (file) => {
-        try {
-          await this.fileManager.deleteFile(file.name);
-          this.logger.debug(`Deleted Gemini file: ${file.name}`);
-        } catch (error) {
-          this.logger.warn(`Failed to delete Gemini file ${file.name}:`, error);
-        }
-      }),
-    );
-  }
-
-  private buildSystemPromptWithFiles(userLists: List[]): string {
+  private buildSystemPrompt(userLists: ListSummary[]): string {
     const today = new Date().toISOString().split('T')[0];
 
     const totalItems = userLists.reduce((sum, l) => sum + l.totalItems, 0);
 
     const listsContext =
       userLists.length > 0
-        ? LISTS_CONTEXT_WITH_FILES.replace(
-            '{{LISTS_COUNT}}',
-            userLists.length.toString(),
-          )
+        ? LISTS_CONTEXT.replace('{{LISTS_COUNT}}', userLists.length.toString())
             .replace('{{TOTAL_ITEMS}}', totalItems.toString())
             .replace('{{LISTS_NAMES}}', () =>
               userLists
@@ -418,7 +281,7 @@ export class AiService {
                 )
                 .join('\n'),
             )
-        : LISTS_CONTEXT_NO_FILES;
+        : NO_LISTS_CONTEXT;
 
     return RECOMMENDATIONS_PROMPT.replace(
       '{{LISTS_CONTEXT}}',
@@ -432,41 +295,6 @@ export class AiService {
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, MAX_LIST_NAME_LENGTH);
-  }
-
-  private addFilesToHistory(
-    conversationHistory: Array<{ role: string; parts: Array<any> }>,
-    uploadedFiles: UploadedFile[],
-  ): Array<{ role: string; parts: Array<any> }> {
-    if (conversationHistory.length === 0 || uploadedFiles.length === 0) {
-      return conversationHistory;
-    }
-
-    const lastIndex = conversationHistory.length - 1;
-    const lastMessage = conversationHistory[lastIndex];
-
-    if (lastMessage.role === messageAuthorToRole[MessageAuthor.USER]) {
-      return [
-        ...conversationHistory.slice(0, lastIndex),
-        {
-          ...lastMessage,
-          parts: [
-            ...uploadedFiles.flatMap((file) => [
-              { text: `List name: "${file.listName}"` },
-              {
-                fileData: {
-                  mimeType: 'text/csv',
-                  fileUri: file.uri,
-                },
-              },
-            ]),
-            ...lastMessage.parts,
-          ],
-        },
-      ];
-    }
-
-    return conversationHistory;
   }
 
   private buildConversationHistory(

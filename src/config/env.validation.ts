@@ -32,12 +32,6 @@ export const envValidationSchema = Joi.object({
   TMDB_URL: Joi.string().uri().required(),
   TMDB_TOKEN: Joi.string().required(),
 
-  // Google Cloud Storage
-  GCP_PROJECT_ID: Joi.string().required(),
-  GCP_BUCKET_NAME: Joi.string().required(),
-  GCP_CLIENT_EMAIL: Joi.string().email().required(),
-  GCP_PRIVATE_KEY: Joi.string().required(),
-
   // Redis
   REDIS_HOST: Joi.string().required(),
   REDIS_PORT: Joi.number().default(6379),

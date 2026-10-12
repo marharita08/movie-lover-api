@@ -1,7 +1,6 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
-  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,22 +8,22 @@ import {
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Queue, UnrecoverableError } from 'bullmq';
+import { Queue } from 'bullmq';
 import { ILike, MoreThan, Repository } from 'typeorm';
 
 import { TranslationKeys } from 'src/const/translations/keys';
 import { List, ListMediaItem, ListStatus } from 'src/entities';
 import { CsvParserService } from 'src/modules/csv-parser/csv-parser.service';
-import { FileService } from 'src/modules/file/file.service';
 import { ListMediaItemService } from 'src/modules/list-media-item/list-media-item.service';
 import { TranslationService } from 'src/modules/translation/translation.service';
-import { forEachBatch, getErrorMessage } from 'src/utils';
+import { forEachBatch } from 'src/utils';
 
 import { UserDto } from '../user/dto';
 
-import { CreateListDto, GetListsQueryDto, IMDBRow } from './dto';
+import { CreateListDto, GetListsQueryDto, IMDBRow, ListSummary } from './dto';
 import {
   LIST_PROCESSING_JOB,
+  LIST_PROCESSING_JOB_LOST_ERROR,
   LIST_PROCESSING_QUEUE,
   ListProcessingJobData,
 } from './const/list-processing-queue';
@@ -40,7 +39,6 @@ export class ListService implements OnApplicationBootstrap {
     private readonly listRepository: Repository<List>,
     @InjectRepository(ListMediaItem)
     private listMediaItemsRepository: Repository<ListMediaItem>,
-    private readonly fileService: FileService,
     private readonly csvParserService: CsvParserService,
     private readonly listMediaItemService: ListMediaItemService,
     private readonly i18n: TranslationService,
@@ -56,12 +54,26 @@ export class ListService implements OnApplicationBootstrap {
       return;
     }
 
-    this.logger.log(
-      `Re-enqueueing ${processingLists.length} lists left in processing state`,
+    const listIdsWithoutJob = (
+      await Promise.all(
+        processingLists.map(async (list) =>
+          (await this.listProcessingQueue.getJob(list.id)) ? null : list.id,
+        ),
+      )
+    ).filter((listId) => listId !== null);
+
+    if (listIdsWithoutJob.length === 0) {
+      return;
+    }
+
+    this.logger.warn(
+      `Marking ${listIdsWithoutJob.length} processing lists without a queued job as failed`,
     );
 
     await Promise.all(
-      processingLists.map((list) => this.enqueueProcessing(list.id)),
+      listIdsWithoutJob.map((listId) =>
+        this.markProcessingFailed(listId, LIST_PROCESSING_JOB_LOST_ERROR),
+      ),
     );
   }
 
@@ -85,7 +97,6 @@ export class ListService implements OnApplicationBootstrap {
         await Promise.all(
           failedLists.map(async (list) => {
             try {
-              await this.fileService.delete(list.fileId);
               await this.listRepository.delete(list.id);
 
               this.logger.log(`Deleted list ${list.name} (ID: ${list.id})`);
@@ -103,23 +114,27 @@ export class ListService implements OnApplicationBootstrap {
     this.logger.log(`Completed deleting ${totalProcessed} failed lists`);
   }
 
-  async create(dto: CreateListDto, user: UserDto) {
-    const file = await this.fileService.findOne(dto.fileId);
-
-    if (!file || file.userId !== user.id) {
-      throw new ForbiddenException(
-        this.i18n.t(TranslationKeys.ERROR_FILE_NOT_FOUND_OR_ACCESS_DENIED),
-      );
-    }
+  async create(
+    dto: CreateListDto,
+    file: Express.Multer.File,
+    user: UserDto,
+  ): Promise<List> {
+    const rows = await this.csvParserService.parseAndValidate(
+      file.buffer.toString('utf-8'),
+      IMDBRow,
+    );
+    const mediaRows = rows.filter(
+      (row) => !row['Title Type']?.includes('Episode'),
+    );
 
     const list = this.listRepository.create({
       name: dto.name,
-      fileId: dto.fileId,
       userId: user.id,
+      totalItems: mediaRows.length,
     });
 
     const savedList = await this.listRepository.save(list);
-    await this.enqueueProcessing(savedList.id);
+    await this.enqueueProcessing(savedList.id, mediaRows);
 
     return savedList;
   }
@@ -144,7 +159,6 @@ export class ListService implements OnApplicationBootstrap {
     }
 
     const [data, total] = await this.listRepository.findAndCount({
-      relations: ['file'],
       where,
       skip: (page - 1) * limit,
       take: limit,
@@ -157,6 +171,14 @@ export class ListService implements OnApplicationBootstrap {
       page,
       totalResults: total,
     };
+  }
+
+  async findCompletedListSummaries(userId: string): Promise<ListSummary[]> {
+    return this.listRepository.find({
+      select: ['name', 'totalItems'],
+      where: { userId, status: ListStatus.COMPLETED },
+      order: { createdAt: 'DESC' },
+    });
   }
 
   async findOne(id: string, userId: string): Promise<List> {
@@ -175,11 +197,10 @@ export class ListService implements OnApplicationBootstrap {
 
   async delete(id: string, userId: string): Promise<void> {
     const list = await this.findOne(id, userId);
-    await this.fileService.delete(list.fileId);
     await this.listRepository.delete(list.id);
   }
 
-  async processList(listId: string): Promise<void> {
+  async processList(listId: string, mediaRows: IMDBRow[]): Promise<void> {
     const list = await this.listRepository.findOne({ where: { id: listId } });
 
     if (!list) {
@@ -188,13 +209,6 @@ export class ListService implements OnApplicationBootstrap {
     }
 
     await this.listMediaItemsRepository.delete({ listId });
-
-    const rows = await this.loadRows(list);
-    const mediaRows = rows.filter(
-      (row) => !row['Title Type']?.includes('Episode'),
-    );
-
-    await this.listRepository.update(listId, { totalItems: mediaRows.length });
 
     const BATCH_SIZE = 10;
     for (let i = 0; i < mediaRows.length; i += BATCH_SIZE) {
@@ -226,28 +240,15 @@ export class ListService implements OnApplicationBootstrap {
     });
   }
 
-  private async enqueueProcessing(listId: string): Promise<void> {
+  private async enqueueProcessing(
+    listId: string,
+    rows: IMDBRow[],
+  ): Promise<void> {
     await this.listProcessingQueue.add(
       LIST_PROCESSING_JOB,
-      { listId },
+      { listId, rows },
       { jobId: listId },
     );
-  }
-
-  private async loadRows(list: List): Promise<IMDBRow[]> {
-    try {
-      const csvContent = await this.fileService.download(list.fileId);
-      return await this.csvParserService.parseAndValidate(csvContent, IMDBRow);
-    } catch (error) {
-      if (
-        error instanceof BadRequestException ||
-        error instanceof NotFoundException
-      ) {
-        throw new UnrecoverableError(getErrorMessage(error));
-      }
-
-      throw error;
-    }
   }
 
   checkListStatus(list: List) {
@@ -264,14 +265,5 @@ export class ListService implements OnApplicationBootstrap {
         }),
       );
     }
-  }
-
-  async getListsWithMediaItems(userId: string) {
-    return this.listRepository.find({
-      where: { userId, status: ListStatus.COMPLETED },
-      relations: ['listMediaItems', 'listMediaItems.mediaItem', 'file'],
-      order: { createdAt: 'DESC' },
-      take: 10,
-    });
   }
 }

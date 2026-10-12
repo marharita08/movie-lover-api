@@ -10,7 +10,6 @@ import {
   Person,
 } from 'src/entities';
 import { CsvParserModule } from 'src/modules/csv-parser/csv-parser.module';
-import { FileModule } from 'src/modules/file/file.module';
 import { TmdbModule } from 'src/modules/tmdb/tmdb.module';
 
 import { ListMediaItemModule } from '../list-media-item/list-media-item.module';
@@ -34,7 +33,6 @@ import {
       Person,
       MediaPerson,
     ]),
-    FileModule,
     TmdbModule,
     CsvParserModule,
     ListMediaItemModule,

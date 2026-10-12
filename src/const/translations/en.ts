@@ -32,9 +32,6 @@ What would you like to watch today?`,
   [TranslationKeys.VALIDATION_FAILED]: 'Validation failed. {details}',
   [TranslationKeys.VALIDATION_FAILED_ROWS]:
     'Validation failed for at least {count} rows. First errors - {details}. Please fix the errors and try again.',
-  [TranslationKeys.ERROR_FILE_NOT_FOUND]: 'File not found',
-  [TranslationKeys.ERROR_FILE_NOT_FOUND_OR_ACCESS_DENIED]:
-    'File not found or access denied',
   [TranslationKeys.ERROR_LIST_NOT_FOUND]: 'List with ID {id} not found',
   [TranslationKeys.ERROR_LIST_STILL_PROCESSING]:
     'List is still processing. Please try again later.',
@@ -60,10 +57,6 @@ What would you like to watch today?`,
   [TranslationKeys.ERROR_USER_NOT_FOUND]: 'User not found',
   [TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE]:
     'AI service is currently unavailable. Please try again later.',
-  [TranslationKeys.ERROR_LIST_FILE_DOWNLOAD_FAILED]:
-    'Failed to download list file. Please try again.',
-  [TranslationKeys.ERROR_LIST_FILE_UPLOAD_FAILED]:
-    'Failed to process list file. Please try again.',
   [TranslationKeys.ERROR_AI_RESPONSE_PARSE_FAILED]:
     'Failed to parse recommendations. Please try again.',
   [TranslationKeys.ERROR_AI_RATE_LIMIT]:
