@@ -7,6 +7,7 @@ import { NodeEnv } from 'src/config/node-env.enum';
 import { INVALID_WHERE_VALUES_BEHAVIOR } from 'src/const/invalid-where-values-behavior';
 import {
   ChatMessage,
+  ChatSummary,
   List,
   ListMediaItem,
   MediaItem,
@@ -35,6 +36,7 @@ import {
         database: dbConfig.name,
         entities: [
           ChatMessage,
+          ChatSummary,
           User,
           Otp,
           ResetPasswordToken,

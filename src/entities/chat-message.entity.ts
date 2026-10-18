@@ -15,6 +15,7 @@ export interface MediaItemRecommendation {
   title: string;
   posterPath: string | null;
   reason?: string;
+  inLibrary?: boolean;
 }
 
 @Entity({ name: 'chat_message' })

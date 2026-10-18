@@ -27,9 +27,19 @@ export class AddMediaItemMetadata1791302400000 implements MigrationInterface {
       `ALTER TABLE "file" DROP CONSTRAINT "FK_b2d8e683f020f61115edea206b3"`,
     );
     await queryRunner.query(`DROP TABLE "file"`);
+    await queryRunner.query(
+      `CREATE TABLE "chat_summary" ("userId" uuid NOT NULL, "text" text NOT NULL, "summarizedUntil" TIMESTAMP WITH TIME ZONE NOT NULL, "updatedAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "PK_chat_summary_userId" PRIMARY KEY ("userId"))`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "chat_summary" ADD CONSTRAINT "FK_chat_summary_userId" FOREIGN KEY ("userId") REFERENCES "user"("id") ON DELETE CASCADE ON UPDATE NO ACTION`,
+    );
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(
+      `ALTER TABLE "chat_summary" DROP CONSTRAINT "FK_chat_summary_userId"`,
+    );
+    await queryRunner.query(`DROP TABLE "chat_summary"`);
     await queryRunner.query(
       `CREATE TABLE "file" ("id" uuid NOT NULL DEFAULT uuid_generate_v4(), "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "updatedAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "name" character varying NOT NULL, "key" character varying NOT NULL, "url" character varying NOT NULL, "type" character varying NOT NULL, "size" integer NOT NULL, "userId" uuid, CONSTRAINT "PK_36b46d232307066b3a2c9ea3a1d" PRIMARY KEY ("id"))`,
     );

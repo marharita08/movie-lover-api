@@ -13,18 +13,37 @@ export const RETRYABLE_STATUSES = new Set([
 
 export const AGENT_DEADLINE_MS = 120_000;
 export const AGENT_MODEL_CALL_LIMIT = 8;
+export const CHAT_AGENT_MODEL_CALL_LIMIT = 4;
+export const AGENT_TOOL_CALL_LIMIT = 30;
 export const AGENT_RECURSION_LIMIT = 50;
+export const TEXT_DEADLINE_MS = 60_000;
+export const SUMMARY_DEADLINE_MS = 60_000;
 
 export enum GeminiModel {
   FLASH = 'gemini-2.5-flash',
   FLASH_LITE = 'gemini-2.5-flash-lite',
 }
 
+export enum ChatIntent {
+  CHAT = 'chat',
+  LIBRARY_QUERY = 'library_query',
+  RECOMMEND = 'recommend',
+}
+
 export const MAX_LIST_NAME_LENGTH = 100;
 
-export const MAX_RECOMMENDATIONS = 7;
-export const MAX_RECOMMENDATION_SUBMISSIONS = 2;
+export const DEFAULT_CARD_LIMIT = 7;
+export const MAX_CARD_LIMIT = 50;
+export const MAX_CARD_SUBMISSIONS = 3;
 export const MAX_REASON_LENGTH = 300;
+
+export const ROUTER_HISTORY_MESSAGES = 4;
+export const TRACE_ENTRY_MAX_LENGTH = 4_000;
+
+export const HISTORY_WINDOW = 10;
+export const SUMMARY_BATCH_SIZE = 6;
+export const MAX_UNSUMMARIZED_MESSAGES = 40;
+export const SUMMARY_MAX_WORDS = 150;
 
 export const TOOL_SEARCH_RESULTS_LIMIT = 10;
 export const TOOL_LIST_RESULTS_LIMIT = 20;

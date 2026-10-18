@@ -1,22 +1,32 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
-import { ChatMessage } from '../../entities/chat-message.entity';
+import { ChatMessage, ChatSummary } from 'src/entities';
+
 import { AiModule } from '../ai/ai.module';
 import { ListModule } from '../list/list.module';
-import { TmdbModule } from '../tmdb/tmdb.module';
 
 import { ChatController } from './chat.controller';
 import { ChatService } from './chat.service';
+import { ChatSummaryProcessor } from './chat-summary.processor';
+import { ChatSummaryService } from './chat-summary.service';
+import {
+  CHAT_SUMMARY_JOB_OPTIONS,
+  CHAT_SUMMARY_QUEUE,
+} from './const/chat-summary-queue';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([ChatMessage]),
+    TypeOrmModule.forFeature([ChatMessage, ChatSummary]),
+    BullModule.registerQueue({
+      name: CHAT_SUMMARY_QUEUE,
+      defaultJobOptions: CHAT_SUMMARY_JOB_OPTIONS,
+    }),
     AiModule,
     ListModule,
-    TmdbModule,
   ],
   controllers: [ChatController],
-  providers: [ChatService],
+  providers: [ChatService, ChatSummaryService, ChatSummaryProcessor],
 })
 export class ChatModule {}

@@ -1,7 +1,8 @@
 import { MediaType } from 'src/entities';
 
-export interface RecommendationItemDto {
+export interface MediaCardDto {
   tmdbId: number;
   type: MediaType;
-  reason: string;
+  reason?: string;
+  inLibrary: boolean;
 }

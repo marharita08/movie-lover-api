@@ -1,6 +1,18 @@
-import { AIMessage, BaseMessage, HumanMessage } from '@langchain/core/messages';
+import {
+  AIMessage,
+  BaseMessage,
+  HumanMessage,
+  SystemMessage,
+} from '@langchain/core/messages';
 import type { ClientTool } from '@langchain/core/tools';
 import { ChatGoogle } from '@langchain/google';
+import {
+  Annotation,
+  END,
+  LangGraphRunnableConfig,
+  START,
+  StateGraph,
+} from '@langchain/langgraph';
 import {
   BadRequestException,
   HttpException,
@@ -17,20 +29,31 @@ import {
   modelCallLimitMiddleware,
   modelFallbackMiddleware,
   modelRetryMiddleware,
+  toolCallLimitMiddleware,
 } from 'langchain';
 
 import { geminiConfig } from 'src/config';
 import { TranslationKeys } from 'src/const/translations/keys';
-import { ChatMessage, MessageAuthor } from 'src/entities';
+import {
+  ChatMessage,
+  Language,
+  MediaItemRecommendation,
+  MediaType,
+  MessageAuthor,
+} from 'src/entities';
 
 import { ListSummary } from '../list/dto';
 import { LibraryToolsService } from '../list/library-tools.service';
+import { TmdbService } from '../tmdb/tmdb.service';
 import { TranslationService } from '../translation/translation.service';
 
 import {
   AGENT_DEADLINE_MS,
   AGENT_MODEL_CALL_LIMIT,
   AGENT_RECURSION_LIMIT,
+  AGENT_TOOL_CALL_LIMIT,
+  CHAT_AGENT_MODEL_CALL_LIMIT,
+  ChatIntent,
   GeminiModel,
   MAX_LIST_NAME_LENGTH,
   RETRIES_PER_MODEL,
@@ -38,28 +61,118 @@ import {
   RETRY_BASE_DELAY_MS,
   RETRY_MAX_DELAY_MS,
   RETRYABLE_STATUSES,
+  ROUTER_HISTORY_MESSAGES,
+  SUMMARY_DEADLINE_MS,
+  SUMMARY_MAX_WORDS,
+  TEXT_DEADLINE_MS,
 } from './const/const';
-import { AIRecommendationResponseDto } from './dto/ai-recommendation-response.dto';
-import { RecommendationItemDto } from './dto/recommendation-item.dto';
-import { RecommendationRequestDto } from './dto/recommendation-request.dto';
 import {
+  AiReplyDto,
+  AiStreamEvent,
+  AiStreamEventType,
+} from './dto/ai-stream-event.dto';
+import { ConversationRequestDto } from './dto/conversation-request.dto';
+import { MediaCardDto } from './dto/media-card.dto';
+import {
+  RouterDecisionDto,
+  routerDecisionSchema,
+} from './dto/router-decision.dto';
+import {
+  CHAT_AGENT_PROMPT,
+  EMPTY_WORK_LOG,
+  EXCLUDE_LIBRARY_TITLES_RULE,
+  INCLUDE_LIBRARY_TITLES_RULE,
+  LIBRARY_AGENT_PROMPT,
   LISTS_CONTEXT,
+  NO_CARDS,
+  NO_EXISTING_SUMMARY,
   NO_LISTS_CONTEXT,
-  RECOMMENDATIONS_PROMPT,
-} from './prompts/recommendations.prompt';
+  NO_SUMMARY_CONTEXT,
+  RECOMMEND_AGENT_PROMPT,
+  ROUTER_PROMPT,
+  SUMMARY_CONTEXT,
+  SUMMARY_PROMPT,
+  TEXT_PROMPT,
+} from './prompts/conversation.prompts';
+import { createDuplicateToolCallMiddleware } from './tools/duplicate-tool-call.middleware';
 import { LibraryAgentToolsService } from './tools/library-agent-tools.service';
-import { RecommendationCollector } from './tools/recommendation-collector';
+import { CardSource, MediaCardCollector } from './tools/media-card-collector';
 import { SeenMediaTracker } from './tools/seen-media-tracker';
 import { TmdbAgentToolsService } from './tools/tmdb-agent-tools.service';
+import { resolveCardLimit } from './utils/card-limit';
+import { formatAssistantMessage } from './utils/chat-history';
 import { toMediaKey } from './utils/media-key';
+import { getReplyText, getThoughtText } from './utils/message-content';
+import { fillTemplate } from './utils/template';
+import { formatWorkLog } from './utils/work-log';
 
 const ABORT_ERROR_NAMES = new Set(['AbortError', 'TimeoutError']);
+
+const toError = (error: unknown): Error =>
+  error instanceof Error ? error : new Error(String(error));
+
+const CHAT_TOOL_NAMES = new Set([
+  'search_title',
+  'get_details',
+  'search_person',
+  'person_credits',
+]);
+
+const DEFAULT_DECISION: RouterDecisionDto = {
+  intent: ChatIntent.RECOMMEND,
+  includeLibraryTitles: false,
+  requestedCount: null,
+  wantsAll: false,
+};
+
+enum GraphNode {
+  ROUTER = 'router',
+  CHAT_AGENT = 'chat_agent',
+  LIBRARY_AGENT = 'library_agent',
+  RECOMMEND_AGENT = 'recommend_agent',
+  RESOLVE_MEDIA = 'resolve_media',
+  TEXT = 'write_text',
+}
+
+const INTENT_NODES = {
+  [ChatIntent.CHAT]: GraphNode.CHAT_AGENT,
+  [ChatIntent.LIBRARY_QUERY]: GraphNode.LIBRARY_AGENT,
+  [ChatIntent.RECOMMEND]: GraphNode.RECOMMEND_AGENT,
+} as const;
+
+const ConversationState = Annotation.Root({
+  decision: Annotation<RouterDecisionDto>(),
+  trace: Annotation<BaseMessage[]>(),
+  cards: Annotation<MediaCardDto[]>(),
+  mediaItems: Annotation<MediaItemRecommendation[]>(),
+  text: Annotation<string>(),
+  isError: Annotation<boolean>(),
+});
+
+type ConversationStateType = typeof ConversationState.State;
+type ConversationStateUpdate = typeof ConversationState.Update;
+type Emit = (event: AiStreamEvent) => void;
+type ResearchAgent = ReturnType<typeof createAgent>;
+
+interface TurnContext {
+  request: ConversationRequestDto;
+  history: BaseMessage[];
+  sharedValues: Record<string, string>;
+  tracker: SeenMediaTracker;
+}
+
+interface AgentRun {
+  trace: BaseMessage[];
+  error?: unknown;
+}
 
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);
-  private readonly primaryModel: ChatGoogle;
-  private readonly fallbackModel: ChatGoogle;
+  private readonly agentModel: ChatGoogle;
+  private readonly agentFallbackModel: ChatGoogle;
+  private readonly textModels: ChatGoogle[];
+  private readonly preciseModels: ChatGoogle[];
 
   constructor(
     private readonly i18n: TranslationService,
@@ -68,37 +181,420 @@ export class AiService {
     private readonly tmdbAgentTools: TmdbAgentToolsService,
     private readonly libraryAgentTools: LibraryAgentToolsService,
     private readonly libraryToolsService: LibraryToolsService,
+    private readonly tmdbService: TmdbService,
   ) {
-    this.primaryModel = this.createModel(GeminiModel.FLASH);
-    this.fallbackModel = this.createModel(GeminiModel.FLASH_LITE);
+    this.agentModel = this.createModel(GeminiModel.FLASH, {
+      includeThoughts: true,
+    });
+    this.agentFallbackModel = this.createModel(GeminiModel.FLASH_LITE, {
+      includeThoughts: true,
+    });
+    this.textModels = [
+      this.createModel(GeminiModel.FLASH_LITE),
+      this.createModel(GeminiModel.FLASH),
+    ];
+    this.preciseModels = [
+      this.createModel(GeminiModel.FLASH_LITE, { temperature: 0 }),
+      this.createModel(GeminiModel.FLASH, { temperature: 0 }),
+    ];
   }
 
-  async getRecommendations(
-    request: RecommendationRequestDto,
-  ): Promise<AIRecommendationResponseDto> {
-    const tracker = new SeenMediaTracker();
-    const collector = new RecommendationCollector(
+  /** Runs the conversation graph for the latest user message, emitting thinking, media and text events. */
+  async streamReply(
+    request: ConversationRequestDto,
+    onEvent: Emit,
+  ): Promise<AiReplyDto> {
+    const context: TurnContext = {
+      request,
+      history: this.buildConversationHistory(request.history),
+      sharedValues: this.buildSharedValues(request.lists, request.summary),
+      tracker: new SeenMediaTracker(),
+    };
+
+    try {
+      const state = await this.runGraph(context, onEvent);
+      return {
+        text: state.text,
+        mediaItems: state.mediaItems.length > 0 ? state.mediaItems : null,
+        isError: state.isError,
+      };
+    } catch (error) {
+      throw this.mapAgentError(error);
+    }
+  }
+
+  /** Merges `messages` into `previousSummary` and returns the updated summary text. */
+  async summarizeConversation(
+    previousSummary: string | null,
+    messages: ChatMessage[],
+  ): Promise<string> {
+    const prompt = fillTemplate(SUMMARY_PROMPT, {
+      MAX_WORDS: String(SUMMARY_MAX_WORDS),
+      SUMMARY: previousSummary ?? NO_EXISTING_SUMMARY,
+      MESSAGES: messages
+        .map((message) =>
+          message.author === MessageAuthor.USER
+            ? `User: ${message.text}`
+            : `Assistant: ${formatAssistantMessage(message)}`,
+        )
+        .join('\n\n'),
+    });
+
+    const summary = await this.withModelFallback(
+      this.preciseModels,
+      async (model) => {
+        const response = await model.invoke([new HumanMessage(prompt)], {
+          signal: AbortSignal.timeout(SUMMARY_DEADLINE_MS),
+        });
+        return getReplyText(response).trim();
+      },
+    );
+
+    if (!summary) {
+      throw new Error('Summary model returned an empty response');
+    }
+
+    return summary;
+  }
+
+  private async runGraph(
+    context: TurnContext,
+    onEvent: Emit,
+  ): Promise<ConversationStateType> {
+    const graph = this.buildGraph(context);
+    const stream = await graph.stream(
+      { trace: [], cards: [], mediaItems: [], text: '', isError: false },
+      { streamMode: ['custom', 'values'] },
+    );
+
+    let finalState: ConversationStateType | undefined;
+
+    for await (const [mode, payload] of stream as AsyncIterable<
+      [string, unknown]
+    >) {
+      if (mode === 'custom') {
+        onEvent(payload as AiStreamEvent);
+      } else {
+        finalState = payload as ConversationStateType;
+      }
+    }
+
+    if (!finalState) {
+      throw new InternalServerErrorException(
+        this.i18n.t(TranslationKeys.ERROR_AI_UNEXPECTED_ERROR),
+      );
+    }
+
+    return finalState;
+  }
+
+  private buildGraph(context: TurnContext) {
+    const emitter =
+      (config: LangGraphRunnableConfig): Emit =>
+      (event) =>
+        config.writer?.(event);
+
+    return new StateGraph(ConversationState)
+      .addNode(GraphNode.ROUTER, () => this.routeNode(context))
+      .addNode(GraphNode.CHAT_AGENT, (_state, config) =>
+        this.chatAgentNode(context, emitter(config)),
+      )
+      .addNode(GraphNode.LIBRARY_AGENT, (state, config) =>
+        this.cardAgentNode(
+          context,
+          state.decision,
+          CardSource.LIBRARY,
+          emitter(config),
+        ),
+      )
+      .addNode(GraphNode.RECOMMEND_AGENT, (state, config) =>
+        this.cardAgentNode(
+          context,
+          state.decision,
+          CardSource.RECOMMENDATIONS,
+          emitter(config),
+        ),
+      )
+      .addNode(GraphNode.RESOLVE_MEDIA, (state, config) =>
+        this.resolveMediaNode(context, state, emitter(config)),
+      )
+      .addNode(GraphNode.TEXT, (state, config) =>
+        this.textNode(context, state, emitter(config)),
+      )
+      .addEdge(START, GraphNode.ROUTER)
+      .addConditionalEdges(
+        GraphNode.ROUTER,
+        (state) => INTENT_NODES[state.decision.intent],
+        [
+          GraphNode.CHAT_AGENT,
+          GraphNode.LIBRARY_AGENT,
+          GraphNode.RECOMMEND_AGENT,
+        ],
+      )
+      .addEdge(GraphNode.CHAT_AGENT, GraphNode.TEXT)
+      .addEdge(GraphNode.LIBRARY_AGENT, GraphNode.RESOLVE_MEDIA)
+      .addEdge(GraphNode.RECOMMEND_AGENT, GraphNode.RESOLVE_MEDIA)
+      .addConditionalEdges(
+        GraphNode.RESOLVE_MEDIA,
+        (state) => (state.isError ? END : GraphNode.TEXT),
+        [GraphNode.TEXT, END],
+      )
+      .addEdge(GraphNode.TEXT, END)
+      .compile();
+  }
+
+  private async routeNode(
+    context: TurnContext,
+  ): Promise<ConversationStateUpdate> {
+    const messages = [
+      new SystemMessage(ROUTER_PROMPT),
+      ...context.history.slice(-ROUTER_HISTORY_MESSAGES),
+    ];
+
+    try {
+      const decision = await this.withModelFallback(
+        this.preciseModels,
+        (model) =>
+          model
+            .withStructuredOutput(routerDecisionSchema, { name: 'route' })
+            .invoke(messages, {
+              signal: AbortSignal.timeout(TEXT_DEADLINE_MS),
+            }),
+      );
+      return { decision: routerDecisionSchema.parse(decision) };
+    } catch (error) {
+      this.logger.warn('Router failed, falling back to recommendations', error);
+      return { decision: DEFAULT_DECISION };
+    }
+  }
+
+  private async chatAgentNode(
+    context: TurnContext,
+    emit: Emit,
+  ): Promise<ConversationStateUpdate> {
+    const tools = this.tmdbAgentTools
+      .createTools(context.tracker)
+      .filter((tool) => CHAT_TOOL_NAMES.has(tool.name));
+    const agent = this.createResearchAgent(
+      tools,
+      fillTemplate(CHAT_AGENT_PROMPT, context.sharedValues),
+      CHAT_AGENT_MODEL_CALL_LIMIT,
+      new Set(),
+    );
+
+    const { trace, error } = await this.runAgent(agent, context, emit);
+
+    if (error) {
+      this.logger.warn(
+        'Chat agent failed, continuing with the collected work log',
+        error,
+      );
+    }
+
+    return { trace };
+  }
+
+  private async cardAgentNode(
+    context: TurnContext,
+    decision: RouterDecisionDto,
+    source: CardSource,
+    emit: Emit,
+  ): Promise<ConversationStateUpdate> {
+    const { request, tracker } = context;
+    const { limit, rule } = resolveCardLimit(decision, source);
+    const collector = new MediaCardCollector(
       tracker,
-      request.previouslyRecommended,
+      {
+        source,
+        limit,
+        includeLibraryTitles: decision.includeLibraryTitles,
+        previouslyRecommended: request.previouslyRecommended,
+      },
       (tmdbIds) => this.findLibraryKeys(request.userId, tmdbIds),
     );
 
+    const isLibrary = source === CardSource.LIBRARY;
     const tools: ClientTool[] = [
       ...this.libraryAgentTools.createTools(request.userId, tracker),
-      ...this.tmdbAgentTools.createTools(tracker),
+      ...(isLibrary ? [] : this.tmdbAgentTools.createTools(tracker)),
       collector.createTool(),
     ];
-
-    const agent = createAgent({
-      model: this.primaryModel,
+    const prompt = fillTemplate(
+      isLibrary ? LIBRARY_AGENT_PROMPT : RECOMMEND_AGENT_PROMPT,
+      {
+        ...context.sharedValues,
+        CARD_LIMIT_RULE: rule,
+        LIBRARY_TITLES_RULE: decision.includeLibraryTitles
+          ? INCLUDE_LIBRARY_TITLES_RULE
+          : EXCLUDE_LIBRARY_TITLES_RULE,
+      },
+    );
+    const agent = this.createResearchAgent(
       tools,
-      systemPrompt: this.buildSystemPrompt(request.lists),
+      prompt,
+      AGENT_MODEL_CALL_LIMIT,
+      new Set([collector.toolName]),
+    );
+
+    const { trace, error } = await this.runAgent(agent, context, emit);
+    const cards = collector.cards;
+
+    if (error) {
+      if (cards.length === 0) {
+        throw toError(error);
+      }
+      this.logger.warn(
+        'Agent failed after submitting cards, continuing with them',
+        error,
+      );
+    }
+
+    return { trace, cards };
+  }
+
+  private async resolveMediaNode(
+    context: TurnContext,
+    state: ConversationStateType,
+    emit: Emit,
+  ): Promise<ConversationStateUpdate> {
+    if (state.cards.length === 0) {
+      return { mediaItems: [] };
+    }
+
+    const results = await Promise.allSettled(
+      state.cards.map((card) =>
+        this.resolveMediaItem(card, context.request.language),
+      ),
+    );
+    const mediaItems = results
+      .filter((result) => result.status === 'fulfilled')
+      .map((result) => result.value);
+    const failedCount = results.length - mediaItems.length;
+
+    if (failedCount > 0) {
+      this.logger.warn(
+        `Failed to fetch ${failedCount} out of ${results.length} cards`,
+      );
+    }
+
+    if (mediaItems.length === 0) {
+      return {
+        mediaItems: [],
+        isError: true,
+        text: this.i18n.t(TranslationKeys.ERROR_RECOMMENDATIONS_FAILED),
+      };
+    }
+
+    emit({ type: AiStreamEventType.MEDIA, items: mediaItems });
+    return { mediaItems };
+  }
+
+  private async textNode(
+    context: TurnContext,
+    state: ConversationStateType,
+    emit: Emit,
+  ): Promise<ConversationStateUpdate> {
+    const prompt = fillTemplate(TEXT_PROMPT, {
+      ...context.sharedValues,
+      CARDS: this.formatCards(state.mediaItems),
+      WORK_LOG: formatWorkLog(state.trace) || EMPTY_WORK_LOG,
+    });
+    const messages = [new SystemMessage(prompt), ...context.history];
+    const emitDelta = (text: string) =>
+      emit({ type: AiStreamEventType.DELTA, text });
+
+    let text = '';
+    let textError: unknown;
+
+    try {
+      text = await this.withModelFallback(this.textModels, (model) =>
+        this.streamText(model, messages, emitDelta),
+      );
+    } catch (error) {
+      textError = error;
+    }
+
+    if (text.trim()) {
+      return { text: text.trim() };
+    }
+
+    if (state.mediaItems.length > 0) {
+      if (textError) {
+        this.logger.warn(
+          'Text step failed after cards were selected, using default text',
+          textError,
+        );
+      }
+      const defaultText = this.i18n.t(
+        TranslationKeys.CHAT_RECOMMENDATIONS_DEFAULT_TEXT,
+      );
+      emitDelta(defaultText);
+      return { text: defaultText };
+    }
+
+    if (textError) {
+      throw toError(textError);
+    }
+
+    this.logger.error('Text step finished without a reply');
+    throw new InternalServerErrorException(
+      this.i18n.t(TranslationKeys.ERROR_AI_UNEXPECTED_ERROR),
+    );
+  }
+
+  private async streamText(
+    model: ChatGoogle,
+    messages: BaseMessage[],
+    emitDelta: (text: string) => void,
+  ): Promise<string> {
+    let text = '';
+
+    try {
+      const stream = await model.stream(messages, {
+        signal: AbortSignal.timeout(TEXT_DEADLINE_MS),
+      });
+
+      for await (const chunk of stream) {
+        const delta = getReplyText(chunk);
+        if (delta) {
+          text += delta;
+          emitDelta(delta);
+        }
+      }
+    } catch (error) {
+      if (!text) {
+        throw error;
+      }
+      this.logger.warn(
+        'Text stream interrupted, keeping the partial reply',
+        error,
+      );
+    }
+
+    return text;
+  }
+
+  private createResearchAgent(
+    tools: ClientTool[],
+    systemPrompt: string,
+    modelCallLimit: number,
+    uncachedTools: ReadonlySet<string>,
+  ): ResearchAgent {
+    return createAgent({
+      model: this.agentModel,
+      tools,
+      systemPrompt,
       middleware: [
         modelCallLimitMiddleware({
-          runLimit: AGENT_MODEL_CALL_LIMIT,
+          runLimit: modelCallLimit,
           exitBehavior: 'error',
         }),
-        modelFallbackMiddleware(this.fallbackModel),
+        toolCallLimitMiddleware({
+          runLimit: AGENT_TOOL_CALL_LIMIT,
+          exitBehavior: 'continue',
+        }),
+        createDuplicateToolCallMiddleware(uncachedTools),
+        modelFallbackMiddleware(this.agentFallbackModel),
         modelRetryMiddleware({
           maxRetries: RETRIES_PER_MODEL,
           retryOn: (error) => this.isRetryableError(error),
@@ -109,44 +605,92 @@ export class AiService {
           onFailure: 'error',
         }),
       ],
-    });
+    }) as unknown as ResearchAgent;
+  }
+
+  private async runAgent(
+    agent: ResearchAgent,
+    context: TurnContext,
+    emit: Emit,
+  ): Promise<AgentRun> {
+    const inputCount = context.history.length;
+    let messages: BaseMessage[] = context.history;
 
     try {
-      const result = await agent.invoke(
-        { messages: this.buildConversationHistory(request.history) },
+      const stream = await agent.stream(
+        { messages: context.history },
         {
+          streamMode: 'values',
           signal: AbortSignal.timeout(AGENT_DEADLINE_MS),
           recursionLimit: AGENT_RECURSION_LIMIT,
         },
       );
 
-      return this.buildResponse(result.messages, collector.recommendations);
-    } catch (error) {
-      const recommendations = collector.recommendations;
-
-      if (recommendations.length > 0) {
-        this.logger.warn(
-          'Agent failed after submitting recommendations, returning them with default text',
-          error,
-        );
-        return {
-          text: this.i18n.t(TranslationKeys.CHAT_RECOMMENDATIONS_DEFAULT_TEXT),
-          recommendations,
-        };
+      for await (const chunk of stream as AsyncIterable<{
+        messages: BaseMessage[];
+      }>) {
+        const emitted = messages.length;
+        messages = chunk.messages;
+        messages.slice(Math.max(emitted, inputCount)).forEach((message) => {
+          const thought = getThoughtText(message).trim();
+          if (thought) {
+            emit({ type: AiStreamEventType.THINKING, text: thought });
+          }
+        });
       }
 
-      throw this.mapAgentError(error);
+      return { trace: messages.slice(inputCount) };
+    } catch (error) {
+      return { trace: messages.slice(inputCount), error };
     }
   }
 
-  private createModel(model: GeminiModel): ChatGoogle {
+  private async withModelFallback<T>(
+    models: ChatGoogle[],
+    run: (model: ChatGoogle) => Promise<T>,
+  ): Promise<T> {
+    let lastError: unknown;
+
+    for (const model of models) {
+      for (let attempt = 0; attempt <= RETRIES_PER_MODEL; attempt++) {
+        try {
+          return await run(model);
+        } catch (error) {
+          lastError = error;
+          if (!this.isRetryableError(error) || attempt === RETRIES_PER_MODEL) {
+            break;
+          }
+          await this.delay(attempt);
+        }
+      }
+    }
+
+    throw lastError;
+  }
+
+  private delay(attempt: number): Promise<void> {
+    const baseDelay = Math.min(
+      RETRY_BASE_DELAY_MS * RETRY_BACKOFF_FACTOR ** attempt,
+      RETRY_MAX_DELAY_MS,
+    );
+    const delayMs = baseDelay * (0.5 + Math.random() / 2);
+    return new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+
+  private createModel(
+    model: GeminiModel,
+    options: { temperature?: number; includeThoughts?: boolean } = {},
+  ): ChatGoogle {
     return new ChatGoogle({
       model,
       apiKey: this.config.apiKey,
-      temperature: 0.7,
+      temperature: options.temperature ?? 0.7,
       topP: 0.8,
       topK: 40,
       maxRetries: 0,
+      ...(options.includeThoughts
+        ? { thinkingConfig: { includeThoughts: true } }
+        : {}),
     });
   }
 
@@ -165,31 +709,50 @@ export class AiService {
     );
   }
 
-  private buildResponse(
-    messages: BaseMessage[],
-    recommendations: RecommendationItemDto[],
-  ): AIRecommendationResponseDto {
-    const lastMessage = messages.at(-1);
-    const text =
-      lastMessage && AIMessage.isInstance(lastMessage)
-        ? lastMessage.text.trim()
-        : '';
+  private async resolveMediaItem(
+    card: MediaCardDto,
+    language: Language,
+  ): Promise<MediaItemRecommendation> {
+    const { tmdbId, type, reason, inLibrary } = card;
+    const extra = { ...(reason ? { reason } : {}), inLibrary };
 
-    if (text) {
-      return { text, recommendations };
-    }
-
-    if (recommendations.length > 0) {
+    if (type === MediaType.MOVIE) {
+      const movie = await this.tmdbService.movieDetails(tmdbId, language);
       return {
-        text: this.i18n.t(TranslationKeys.CHAT_RECOMMENDATIONS_DEFAULT_TEXT),
-        recommendations,
+        type,
+        id: movie.id,
+        title: movie.title,
+        posterPath: movie.posterPath,
+        ...extra,
       };
     }
 
-    this.logger.error('Agent finished without a text reply');
-    throw new InternalServerErrorException(
-      this.i18n.t(TranslationKeys.ERROR_AI_UNEXPECTED_ERROR),
-    );
+    const tvShow = await this.tmdbService.getTVShowDetails(tmdbId, language);
+    return {
+      type,
+      id: tvShow.id,
+      title: tvShow.name,
+      posterPath: tvShow.posterPath,
+      ...extra,
+    };
+  }
+
+  private formatCards(items: MediaItemRecommendation[]): string {
+    if (items.length === 0) {
+      return NO_CARDS;
+    }
+
+    return items
+      .map((item) =>
+        [
+          `- ${item.title} (${item.type}, TMDB id ${item.id})`,
+          item.inLibrary ? "already in the user's lists" : 'new for the user',
+          item.reason,
+        ]
+          .filter(Boolean)
+          .join(' — '),
+      )
+      .join('\n');
   }
 
   private getStatusCode(error: unknown): number | undefined {
@@ -206,6 +769,10 @@ export class AiService {
   }
 
   private mapAgentError(error: unknown): HttpException {
+    if (error instanceof HttpException) {
+      return error;
+    }
+
     const name = error instanceof Error ? error.name : undefined;
     const message = error instanceof Error ? error.message : '';
     const status = this.getStatusCode(error);
@@ -218,7 +785,7 @@ export class AiService {
     }
 
     if (name && ABORT_ERROR_NAMES.has(name)) {
-      this.logger.error(`Agent timed out after ${AGENT_DEADLINE_MS}ms`);
+      this.logger.error('Model call timed out');
       return new ServiceUnavailableException(
         this.i18n.t(TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE),
       );
@@ -268,29 +835,33 @@ export class AiService {
     );
   }
 
-  private buildSystemPrompt(userLists: ListSummary[]): string {
-    const today = new Date().toISOString().split('T')[0];
-
+  private buildSharedValues(
+    userLists: ListSummary[],
+    summary: string | null,
+  ): Record<string, string> {
     const totalItems = userLists.reduce((sum, l) => sum + l.totalItems, 0);
 
     const listsContext =
       userLists.length > 0
-        ? LISTS_CONTEXT.replace('{{LISTS_COUNT}}', userLists.length.toString())
-            .replace('{{TOTAL_ITEMS}}', totalItems.toString())
-            .replace('{{LISTS_NAMES}}', () =>
-              userLists
-                .map(
-                  (l) =>
-                    `- "${this.sanitizeListName(l.name)}" (${l.totalItems} items)`,
-                )
-                .join('\n'),
-            )
+        ? fillTemplate(LISTS_CONTEXT, {
+            LISTS_COUNT: userLists.length.toString(),
+            TOTAL_ITEMS: totalItems.toString(),
+            LISTS_NAMES: userLists
+              .map(
+                (l) =>
+                  `- "${this.sanitizeListName(l.name)}" (${l.totalItems} items)`,
+              )
+              .join('\n'),
+          })
         : NO_LISTS_CONTEXT;
 
-    return RECOMMENDATIONS_PROMPT.replace(
-      '{{LISTS_CONTEXT}}',
-      () => listsContext,
-    ).replace('{{CURRENT_DATE}}', today);
+    return {
+      LISTS_CONTEXT: listsContext,
+      CURRENT_DATE: new Date().toISOString().split('T')[0],
+      SUMMARY_CONTEXT: summary
+        ? fillTemplate(SUMMARY_CONTEXT, { SUMMARY: summary })
+        : NO_SUMMARY_CONTEXT,
+    };
   }
 
   private sanitizeListName(name: string): string {
@@ -302,22 +873,10 @@ export class AiService {
   }
 
   private buildConversationHistory(chatHistory: ChatMessage[]): BaseMessage[] {
-    return chatHistory.map((message) => {
-      if (message.author === MessageAuthor.USER) {
-        return new HumanMessage(message.text);
-      }
-
-      let messageText = message.text;
-
-      if (message.mediaItems && message.mediaItems.length > 0) {
-        const recommendationsList = message.mediaItems
-          .map((item) => `- ${item.title} (${item.type}, TMDB id ${item.id})`)
-          .join('\n');
-
-        messageText += `\n\nRecommended:\n${recommendationsList}`;
-      }
-
-      return new AIMessage(messageText);
-    });
+    return chatHistory.map((message) =>
+      message.author === MessageAuthor.USER
+        ? new HumanMessage(message.text)
+        : new AIMessage(formatAssistantMessage(message)),
+    );
   }
 }

@@ -1,5 +1,6 @@
 export * from './base.entity';
 export * from './chat-message.entity';
+export * from './chat-summary.entity';
 export * from './list.entity';
 export * from './list-media-item.entity';
 export * from './media-item.entity';

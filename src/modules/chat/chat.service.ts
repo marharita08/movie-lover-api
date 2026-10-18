@@ -1,26 +1,39 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { Observable } from 'rxjs';
 import { IsNull, Not, Repository } from 'typeorm';
 
 import { TranslationKeys } from 'src/const/translations/keys';
 import {
   ChatMessage,
-  Language,
   MediaItemRecommendation,
-  MediaType,
   MessageAuthor,
 } from 'src/entities';
 import { PaginatedResponseDto } from 'src/modules/tmdb/dto';
 import { TranslationService } from 'src/modules/translation/translation.service';
 
 import { AiService } from '../ai/ai.service';
-import { RecommendationItemDto } from '../ai/dto/recommendation-item.dto';
+import {
+  AiStreamEvent,
+  AiStreamEventType,
+} from '../ai/dto/ai-stream-event.dto';
 import { toMediaKey } from '../ai/utils/media-key';
 import { ListService } from '../list/list.service';
-import { TmdbService } from '../tmdb/tmdb.service';
 import { UserDto } from '../user/dto';
 
-import { ChatHistoryQueryDto, SendMessageDto } from './dto';
+import { ChatSummaryService } from './chat-summary.service';
+import {
+  ChatHistoryQueryDto,
+  ChatStreamEvent,
+  ChatStreamEventType,
+  SendMessageDto,
+} from './dto';
+
+const AI_EVENT_TYPES: Record<AiStreamEventType, ChatStreamEventType> = {
+  [AiStreamEventType.THINKING]: ChatStreamEventType.THINKING,
+  [AiStreamEventType.MEDIA]: ChatStreamEventType.MEDIA,
+  [AiStreamEventType.DELTA]: ChatStreamEventType.DELTA,
+};
 
 @Injectable()
 export class ChatService {
@@ -29,85 +42,22 @@ export class ChatService {
   constructor(
     private readonly aiService: AiService,
     private readonly listService: ListService,
+    private readonly chatSummaryService: ChatSummaryService,
     @InjectRepository(ChatMessage)
     private readonly chatMessageRepository: Repository<ChatMessage>,
-    private readonly tmdbService: TmdbService,
     private readonly i18n: TranslationService,
   ) {}
 
-  async processUserMessage(
+  /** Streams the saved user message, the reply events and the saved assistant message. */
+  processUserMessage(
     user: UserDto,
     messageDto: SendMessageDto,
-  ): Promise<ChatMessage> {
-    const { message } = messageDto;
-    const [userLists, previouslyRecommended] = await Promise.all([
-      this.listService.findCompletedListSummaries(user.id),
-      this.getRecommendedKeys(user.id),
-    ]);
-
-    const userChatMessage = this.chatMessageRepository.create({
-      userId: user.id,
-      text: message,
-      author: MessageAuthor.USER,
-      mediaItems: null,
+  ): Observable<ChatStreamEvent> {
+    return new Observable<ChatStreamEvent>((subscriber) => {
+      void this.streamConversation(user, messageDto.message, (event) =>
+        subscriber.next(event),
+      ).finally(() => subscriber.complete());
     });
-    await this.chatMessageRepository.save(userChatMessage);
-
-    const chatHistory = await this.getChatHistory(user.id, {
-      page: 1,
-      limit: 10,
-    });
-
-    const aiResponse = await this.aiService.getRecommendations({
-      userId: user.id,
-      lists: userLists,
-      history: chatHistory.results.reverse(),
-      previouslyRecommended,
-    });
-
-    if (aiResponse.recommendations.length === 0) {
-      const aiChatMessage = this.chatMessageRepository.create({
-        userId: user.id,
-        text: aiResponse.text,
-        author: MessageAuthor.ASSISTANT,
-        mediaItems: null,
-        isError: false,
-      });
-      return await this.chatMessageRepository.save(aiChatMessage);
-    }
-
-    const mediaItemsResults = await Promise.allSettled(
-      aiResponse.recommendations.map((recommendation) =>
-        this.resolveMediaItem(recommendation, user.language),
-      ),
-    );
-
-    const successfulMediaItems: MediaItemRecommendation[] = mediaItemsResults
-      .filter((result) => result.status === 'fulfilled')
-      .map((result) => result.value);
-
-    const failedCount = mediaItemsResults.filter(
-      (result) => result.status === 'rejected',
-    ).length;
-
-    if (failedCount > 0) {
-      this.logger.warn(
-        `Failed to fetch ${failedCount} out of ${mediaItemsResults.length} recommendations`,
-      );
-    }
-
-    const hasSuccessfulItems = successfulMediaItems.length > 0;
-    const aiChatMessage = this.chatMessageRepository.create({
-      userId: user.id,
-      text: hasSuccessfulItems
-        ? aiResponse.text
-        : this.i18n.t(TranslationKeys.ERROR_RECOMMENDATIONS_FAILED),
-      author: MessageAuthor.ASSISTANT,
-      mediaItems: hasSuccessfulItems ? successfulMediaItems : null,
-      isError: !hasSuccessfulItems,
-    });
-
-    return await this.chatMessageRepository.save(aiChatMessage);
   }
 
   async getChatHistory(
@@ -160,7 +110,112 @@ export class ChatService {
   }
 
   async clearChatHistory(userId: string) {
-    return this.chatMessageRepository.delete({ userId });
+    const result = await this.chatMessageRepository.delete({ userId });
+    await this.chatSummaryService.deleteSummary(userId);
+    return result;
+  }
+
+  private async streamConversation(
+    user: UserDto,
+    message: string,
+    emit: (event: ChatStreamEvent) => void,
+  ): Promise<void> {
+    let isUserMessageSaved = false;
+
+    try {
+      const [userLists, previouslyRecommended] = await Promise.all([
+        this.listService.findCompletedListSummaries(user.id),
+        this.getRecommendedKeys(user.id),
+      ]);
+
+      const userChatMessage = await this.chatMessageRepository.save(
+        this.chatMessageRepository.create({
+          userId: user.id,
+          text: message,
+          author: MessageAuthor.USER,
+          mediaItems: null,
+        }),
+      );
+      isUserMessageSaved = true;
+      emit({ type: ChatStreamEventType.USER_MESSAGE, data: userChatMessage });
+
+      const { summary, history } =
+        await this.chatSummaryService.getConversationContext(user.id);
+
+      const reply = await this.aiService.streamReply(
+        {
+          userId: user.id,
+          language: user.language,
+          lists: userLists,
+          summary,
+          history,
+          previouslyRecommended,
+        },
+        (event) => emit(this.toStreamEvent(event)),
+      );
+
+      const assistantMessage = await this.saveAssistantMessage(
+        user.id,
+        reply.text,
+        reply.mediaItems,
+        reply.isError,
+      );
+      emit({ type: ChatStreamEventType.DONE, data: assistantMessage });
+
+      await this.chatSummaryService.scheduleUpdate(user.id, history.length + 1);
+    } catch (error) {
+      const text =
+        error instanceof HttpException
+          ? error.message
+          : this.i18n.t(TranslationKeys.ERROR_AI_UNEXPECTED_ERROR);
+
+      if (!(error instanceof HttpException)) {
+        this.logger.error('Failed to process chat message', error);
+      }
+
+      const chatMessage = isUserMessageSaved
+        ? await this.saveErrorMessage(user.id, text)
+        : null;
+
+      emit({
+        type: ChatStreamEventType.ERROR,
+        data: { message: text, chatMessage },
+      });
+    }
+  }
+
+  private toStreamEvent(event: AiStreamEvent): ChatStreamEvent {
+    const { type, ...data } = event;
+    return { type: AI_EVENT_TYPES[type], data };
+  }
+
+  private saveAssistantMessage(
+    userId: string,
+    text: string,
+    mediaItems: MediaItemRecommendation[] | null,
+    isError: boolean,
+  ): Promise<ChatMessage> {
+    return this.chatMessageRepository.save(
+      this.chatMessageRepository.create({
+        userId,
+        text,
+        author: MessageAuthor.ASSISTANT,
+        mediaItems,
+        isError,
+      }),
+    );
+  }
+
+  private async saveErrorMessage(
+    userId: string,
+    text: string,
+  ): Promise<ChatMessage | null> {
+    try {
+      return await this.saveAssistantMessage(userId, text, null, true);
+    } catch (error) {
+      this.logger.error('Failed to save the error message', error);
+      return null;
+    }
   }
 
   private async getRecommendedKeys(userId: string): Promise<Set<string>> {
@@ -175,37 +230,10 @@ export class ChatService {
 
     return new Set(
       messages.flatMap((chatMessage) =>
-        (chatMessage.mediaItems ?? []).map((item) =>
-          toMediaKey(item.type, item.id),
-        ),
+        (chatMessage.mediaItems ?? [])
+          .filter((item) => !item.inLibrary)
+          .map((item) => toMediaKey(item.type, item.id)),
       ),
     );
-  }
-
-  private async resolveMediaItem(
-    recommendation: RecommendationItemDto,
-    language: Language,
-  ): Promise<MediaItemRecommendation> {
-    const { tmdbId, type, reason } = recommendation;
-
-    if (type === MediaType.MOVIE) {
-      const movie = await this.tmdbService.movieDetails(tmdbId, language);
-      return {
-        type,
-        id: movie.id,
-        title: movie.title,
-        posterPath: movie.posterPath,
-        reason,
-      };
-    }
-
-    const tvShow = await this.tmdbService.getTVShowDetails(tmdbId, language);
-    return {
-      type,
-      id: tvShow.id,
-      title: tvShow.name,
-      posterPath: tvShow.posterPath,
-      reason,
-    };
   }
 }

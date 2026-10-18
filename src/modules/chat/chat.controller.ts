@@ -1,5 +1,15 @@
-import { Body, Controller, Delete, Get, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Query,
+  RequestMethod,
+  Sse,
+} from '@nestjs/common';
+import { METHOD_METADATA } from '@nestjs/common/constants';
 import { Throttle } from '@nestjs/throttler';
+import { Observable } from 'rxjs';
 
 import { CHAT_MESSAGE_THROTTLE } from 'src/const/throttle-limits';
 
@@ -7,7 +17,7 @@ import { GetUser } from '../auth/decorators';
 import { UserDto } from '../user/dto';
 
 import { ChatService } from './chat.service';
-import { ChatHistoryQueryDto, SendMessageDto } from './dto';
+import { ChatHistoryQueryDto, ChatStreamEvent, SendMessageDto } from './dto';
 
 @Controller('chat')
 export class ChatController {
@@ -21,9 +31,12 @@ export class ChatController {
     return this.chatService.getChatHistory(userId, query);
   }
 
-  @Post('message')
+  @Sse('message', { [METHOD_METADATA]: RequestMethod.POST })
   @Throttle(CHAT_MESSAGE_THROTTLE)
-  async sendMessage(@GetUser() user: UserDto, @Body() dto: SendMessageDto) {
+  sendMessage(
+    @GetUser() user: UserDto,
+    @Body() dto: SendMessageDto,
+  ): Observable<ChatStreamEvent> {
     return this.chatService.processUserMessage(user, dto);
   }
 
