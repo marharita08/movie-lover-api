@@ -25,7 +25,13 @@ import {
 
 import { geminiConfig } from 'src/config';
 import { TranslationKeys } from 'src/const/translations/keys';
-import { ChatMessage, Language, MediaType, MessageAuthor } from 'src/entities';
+import {
+  ChatMessage,
+  Language,
+  MediaType,
+  MessageAuthor,
+  UserPreference,
+} from 'src/entities';
 
 import { LibraryToolsService } from '../list/library-tools.service';
 import { TmdbService } from '../tmdb/tmdb.service';
@@ -42,6 +48,8 @@ import { AiStreamEventType } from './dto/ai-stream-event.dto';
 import { ConversationRequestDto } from './dto/conversation-request.dto';
 import { RouterDecisionDto } from './dto/router-decision.dto';
 import { LibraryAgentToolsService } from './tools/library-agent-tools.service';
+import { PreferenceAgentToolsService } from './tools/preference-agent-tools.service';
+import { PreferenceRefs } from './tools/preference-refs';
 import { SeenMediaTracker } from './tools/seen-media-tracker';
 import { TmdbAgentToolsService } from './tools/tmdb-agent-tools.service';
 
@@ -112,6 +120,7 @@ describe('AiService', () => {
   let onEvent: jest.Mock;
   let libraryToolsService: { checkInLibrary: jest.Mock };
   let tmdbService: { movieDetails: jest.Mock; getTVShowDetails: jest.Mock };
+  let preferenceTools: { createTools: jest.Mock };
 
   const model = (index: ModelIndex) =>
     (ChatGoogle as unknown as jest.Mock).mock.results[index].value as FakeModel;
@@ -138,6 +147,8 @@ describe('AiService', () => {
     language: Language.UKRAINIAN,
     lists: [{ name: 'Watchlist', totalItems: 5 }],
     summary: null,
+    tasteProfile: null,
+    preferences: [],
     history: [
       {
         author: MessageAuthor.USER,
@@ -208,9 +219,17 @@ describe('AiService', () => {
       }),
     };
 
+    preferenceTools = {
+      createTools: jest.fn(() => [
+        toolNamed('remember_preference'),
+        toolNamed('forget_preference'),
+      ]),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AiService,
+        { provide: PreferenceAgentToolsService, useValue: preferenceTools },
         { provide: geminiConfig.KEY, useValue: { apiKey: 'test-key' } },
         {
           provide: TranslationService,
@@ -349,6 +368,8 @@ describe('AiService', () => {
       expect(agentParams().tools.map((tool) => tool.name)).toEqual([
         'search_title',
         'get_details',
+        'remember_preference',
+        'forget_preference',
       ]);
     });
   });
@@ -362,6 +383,8 @@ describe('AiService', () => {
       expect(agentParams().tools.map((tool) => tool.name)).toEqual([
         'search_title',
         'get_details',
+        'remember_preference',
+        'forget_preference',
       ]);
       expect(emittedEvents()).toEqual([
         { type: AiStreamEventType.DELTA, text: 'Here you ' },
@@ -574,11 +597,13 @@ describe('AiService', () => {
   describe('library_query intent', () => {
     beforeEach(() => route(decision({ intent: ChatIntent.LIBRARY_QUERY })));
 
-    it('should give the library agent only library tools and the library submit tool', async () => {
+    it('should give the library agent only library, preference and library submit tools', async () => {
       await service.streamReply(baseRequest(), onEvent);
 
       expect(agentParams().tools.map((tool) => tool.name)).toEqual([
         'query_library',
+        'remember_preference',
+        'forget_preference',
         'submit_library_titles',
       ]);
       expect(agentParams().systemPrompt).toContain('Submit at most 7 titles');
@@ -643,6 +668,45 @@ describe('AiService', () => {
       expect(systemPrompt).toContain(new Date().toISOString().split('T')[0]);
       expect(systemPrompt).toContain('Likes slow sci-fi');
       expect(textPrompt()).toContain('Likes slow sci-fi');
+    });
+
+    it('should include the taste profile and saved preferences with short ids in prompts', async () => {
+      await service.streamReply(
+        baseRequest({
+          tasteProfile: {
+            text: 'Loves slow-burn thrillers',
+            generatedAt: new Date('2026-10-01T12:00:00Z'),
+          },
+          preferences: [
+            { id: 'uuid-1', text: "Doesn't like horror" },
+            { id: 'uuid-2', text: 'Watches "with"\nkids' },
+          ] as UserPreference[],
+        }),
+        onEvent,
+      );
+
+      const { systemPrompt } = agentParams();
+      expect(systemPrompt).toContain('lists on 2026-10-01');
+      expect(systemPrompt).toContain('Loves slow-burn thrillers');
+      expect(systemPrompt).toContain("- [p1] Doesn't like horror");
+      expect(systemPrompt).toContain('- [p2] Watches with kids');
+      expect(textPrompt()).toContain("- [p1] Doesn't like horror");
+
+      const [userId, refs] = preferenceTools.createTools.mock.calls[0] as [
+        string,
+        PreferenceRefs,
+      ];
+      expect(userId).toBe('user-1');
+      expect(refs.resolve('p2')).toBe('uuid-2');
+    });
+
+    it('should use the no-preferences context when nothing was saved', async () => {
+      await service.streamReply(baseRequest(), onEvent);
+
+      expect(agentParams().systemPrompt).toContain(
+        'The user has no saved preferences from chat yet.',
+      );
+      expect(agentParams().systemPrompt).not.toContain('Taste profile');
     });
 
     it('should use the no-lists context when the user has no lists', async () => {
@@ -717,6 +781,35 @@ describe('AiService', () => {
 
       await expect(service.summarizeConversation(null, [])).rejects.toThrow(
         'Summary model returned an empty response',
+      );
+    });
+  });
+
+  describe('generateTasteProfile', () => {
+    const source = {
+      library: { summary: { total: 2 } },
+      trends: { byYear: [], recent: null },
+    } as never;
+
+    it('should send the source data to the precise model', async () => {
+      model(ModelIndex.PRECISE).invoke.mockResolvedValue(
+        new AIMessage(' Likes thrillers '),
+      );
+
+      const result = await service.generateTasteProfile(source);
+
+      const [[message]] = model(ModelIndex.PRECISE).invoke.mock.calls[0] as [
+        BaseMessage[],
+      ];
+      expect(message.content).toContain(JSON.stringify(source));
+      expect(result).toBe('Likes thrillers');
+    });
+
+    it('should throw when the model returns an empty profile', async () => {
+      model(ModelIndex.PRECISE).invoke.mockResolvedValue(new AIMessage(''));
+
+      await expect(service.generateTasteProfile(source)).rejects.toThrow(
+        'Taste profile model returned an empty response',
       );
     });
   });

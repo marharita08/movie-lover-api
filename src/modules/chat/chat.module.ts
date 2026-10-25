@@ -6,6 +6,8 @@ import { ChatMessage, ChatSummary } from 'src/entities';
 
 import { AiModule } from '../ai/ai.module';
 import { ListModule } from '../list/list.module';
+import { ProfileModule } from '../profile/profile.module';
+import { UserPreferenceModule } from '../user-preference/user-preference.module';
 
 import { ChatController } from './chat.controller';
 import { ChatService } from './chat.service';
@@ -25,6 +27,8 @@ import {
     }),
     AiModule,
     ListModule,
+    ProfileModule,
+    UserPreferenceModule,
   ],
   controllers: [ChatController],
   providers: [ChatService, ChatSummaryService, ChatSummaryProcessor],

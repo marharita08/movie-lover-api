@@ -13,6 +13,10 @@ import { CsvParserModule } from 'src/modules/csv-parser/csv-parser.module';
 import { TmdbModule } from 'src/modules/tmdb/tmdb.module';
 
 import { ListMediaItemModule } from '../list-media-item/list-media-item.module';
+import {
+  TASTE_PROFILE_JOB_OPTIONS,
+  TASTE_PROFILE_QUEUE,
+} from '../profile/const/taste-profile-queue';
 
 import { LibraryToolsService } from './library-tools.service';
 import { ListController } from './list.controller';
@@ -39,6 +43,10 @@ import {
     BullModule.registerQueue({
       name: LIST_PROCESSING_QUEUE,
       defaultJobOptions: LIST_PROCESSING_JOB_OPTIONS,
+    }),
+    BullModule.registerQueue({
+      name: TASTE_PROFILE_QUEUE,
+      defaultJobOptions: TASTE_PROFILE_JOB_OPTIONS,
     }),
   ],
   controllers: [ListController],

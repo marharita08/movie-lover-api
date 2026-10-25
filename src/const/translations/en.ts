@@ -35,6 +35,8 @@ What would you like to watch today?`,
   [TranslationKeys.VALIDATION_FAILED_ROWS]:
     'Validation failed for at least {count} rows. First errors - {details}. Please fix the errors and try again.',
   [TranslationKeys.ERROR_LIST_NOT_FOUND]: 'List with ID {id} not found',
+  [TranslationKeys.ERROR_PREFERENCE_NOT_FOUND]:
+    'Preference with ID {id} not found',
   [TranslationKeys.ERROR_LIST_STILL_PROCESSING]:
     'List is still processing. Please try again later.',
   [TranslationKeys.ERROR_LIST_PROCESSING_FAILED]:

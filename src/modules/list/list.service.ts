@@ -18,6 +18,13 @@ import { ListMediaItemService } from 'src/modules/list-media-item/list-media-ite
 import { TranslationService } from 'src/modules/translation/translation.service';
 import { forEachBatch } from 'src/utils';
 
+import {
+  TASTE_PROFILE_DEBOUNCE_MS,
+  TASTE_PROFILE_JOB,
+  TASTE_PROFILE_QUEUE,
+  TasteProfileJobData,
+  toTasteProfileDeduplicationId,
+} from '../profile/const/taste-profile-queue';
 import { UserDto } from '../user/dto';
 
 import { CreateListDto, GetListsQueryDto, IMDBRow, ListSummary } from './dto';
@@ -35,6 +42,8 @@ export class ListService implements OnApplicationBootstrap {
   constructor(
     @InjectQueue(LIST_PROCESSING_QUEUE)
     private readonly listProcessingQueue: Queue<ListProcessingJobData>,
+    @InjectQueue(TASTE_PROFILE_QUEUE)
+    private readonly tasteProfileQueue: Queue<TasteProfileJobData>,
     @InjectRepository(List)
     private readonly listRepository: Repository<List>,
     @InjectRepository(ListMediaItem)
@@ -198,6 +207,10 @@ export class ListService implements OnApplicationBootstrap {
   async delete(id: string, userId: string): Promise<void> {
     const list = await this.findOne(id, userId);
     await this.listRepository.delete(list.id);
+
+    if (list.status === ListStatus.COMPLETED) {
+      await this.scheduleTasteProfileUpdate(userId);
+    }
   }
 
   async processList(listId: string, mediaRows: IMDBRow[]): Promise<void> {
@@ -229,6 +242,8 @@ export class ListService implements OnApplicationBootstrap {
     });
 
     this.logger.log(`List ${listId} processing completed`);
+
+    await this.scheduleTasteProfileUpdate(list.userId);
   }
 
   async markProcessingFailed(listId: string, errorMessage: string) {
@@ -249,6 +264,30 @@ export class ListService implements OnApplicationBootstrap {
       { listId, rows },
       { jobId: listId },
     );
+  }
+
+  /** Queues a taste profile regeneration that is postponed while further list changes keep arriving. */
+  private async scheduleTasteProfileUpdate(userId: string): Promise<void> {
+    try {
+      await this.tasteProfileQueue.add(
+        TASTE_PROFILE_JOB,
+        { userId },
+        {
+          delay: TASTE_PROFILE_DEBOUNCE_MS,
+          deduplication: {
+            id: toTasteProfileDeduplicationId(userId),
+            ttl: TASTE_PROFILE_DEBOUNCE_MS,
+            extend: true,
+            replace: true,
+          },
+        },
+      );
+    } catch (error) {
+      this.logger.error(
+        `Failed to queue taste profile update for ${userId}`,
+        error,
+      );
+    }
   }
 
   checkListStatus(list: List) {

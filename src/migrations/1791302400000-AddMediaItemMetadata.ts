@@ -33,9 +33,33 @@ export class AddMediaItemMetadata1791302400000 implements MigrationInterface {
     await queryRunner.query(
       `ALTER TABLE "chat_summary" ADD CONSTRAINT "FK_chat_summary_userId" FOREIGN KEY ("userId") REFERENCES "user"("id") ON DELETE CASCADE ON UPDATE NO ACTION`,
     );
+    await queryRunner.query(
+      `CREATE TABLE "taste_profile" ("userId" uuid NOT NULL, "text" text NOT NULL, "sourceHash" character varying(64) NOT NULL, "generatedAt" TIMESTAMP WITH TIME ZONE NOT NULL, CONSTRAINT "PK_taste_profile_userId" PRIMARY KEY ("userId"))`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "taste_profile" ADD CONSTRAINT "FK_taste_profile_userId" FOREIGN KEY ("userId") REFERENCES "user"("id") ON DELETE CASCADE ON UPDATE NO ACTION`,
+    );
+    await queryRunner.query(
+      `CREATE TABLE "user_preference" ("id" uuid NOT NULL DEFAULT uuid_generate_v4(), "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "updatedAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "userId" uuid NOT NULL, "text" character varying(200) NOT NULL, CONSTRAINT "PK_user_preference_id" PRIMARY KEY ("id"))`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX "IDX_user_preference_userId" ON "user_preference" ("userId")`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "user_preference" ADD CONSTRAINT "FK_user_preference_userId" FOREIGN KEY ("userId") REFERENCES "user"("id") ON DELETE CASCADE ON UPDATE NO ACTION`,
+    );
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(
+      `ALTER TABLE "user_preference" DROP CONSTRAINT "FK_user_preference_userId"`,
+    );
+    await queryRunner.query(`DROP INDEX "public"."IDX_user_preference_userId"`);
+    await queryRunner.query(`DROP TABLE "user_preference"`);
+    await queryRunner.query(
+      `ALTER TABLE "taste_profile" DROP CONSTRAINT "FK_taste_profile_userId"`,
+    );
+    await queryRunner.query(`DROP TABLE "taste_profile"`);
     await queryRunner.query(
       `ALTER TABLE "chat_summary" DROP CONSTRAINT "FK_chat_summary_userId"`,
     );

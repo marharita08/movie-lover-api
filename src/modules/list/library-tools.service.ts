@@ -11,6 +11,7 @@ import {
   LibraryStatsDimension,
   QueryLibraryDto,
   RatedTitlesOrder,
+  RatingTrends,
   SortOrder,
 } from './dto';
 import { ListAnalyticsService } from './list-analytics.service';
@@ -18,6 +19,8 @@ import {
   LIBRARY_PROFILE_DIMENSION_LIMIT,
   LIBRARY_PROFILE_KEYWORD_LIMIT,
   LIBRARY_PROFILE_TITLES_LIMIT,
+  RATING_TREND_GENRES_LIMIT,
+  RATING_TREND_RECENT_MONTHS,
 } from './const/library-profile-limits';
 
 const SORT_COLUMNS: Record<LibrarySortField, string> = {
@@ -113,6 +116,14 @@ export class LibraryToolsService {
       lowestRated,
       recentlyRated,
     };
+  }
+
+  async getRatingTrends(userId: string): Promise<RatingTrends> {
+    return this.listAnalyticsService.getRatingTrends(
+      { userId },
+      RATING_TREND_GENRES_LIMIT,
+      RATING_TREND_RECENT_MONTHS,
+    );
   }
 
   async queryLibrary(

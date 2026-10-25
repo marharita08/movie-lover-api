@@ -42,10 +42,10 @@ import {
   MessageAuthor,
 } from 'src/entities';
 
-import { ListSummary } from '../list/dto';
 import { LibraryToolsService } from '../list/library-tools.service';
 import { TmdbService } from '../tmdb/tmdb.service';
 import { TranslationService } from '../translation/translation.service';
+import { MAX_PREFERENCE_LENGTH } from '../user-preference/const/user-preference-limits';
 
 import {
   AGENT_DEADLINE_MS,
@@ -64,6 +64,8 @@ import {
   ROUTER_HISTORY_MESSAGES,
   SUMMARY_DEADLINE_MS,
   SUMMARY_MAX_WORDS,
+  TASTE_PROFILE_DEADLINE_MS,
+  TASTE_PROFILE_MAX_WORDS,
   TEXT_DEADLINE_MS,
 } from './const/const';
 import {
@@ -77,6 +79,7 @@ import {
   RouterDecisionDto,
   routerDecisionSchema,
 } from './dto/router-decision.dto';
+import { TasteProfileSourceDto } from './dto/taste-profile-source.dto';
 import {
   CHAT_AGENT_PROMPT,
   EMPTY_WORK_LOG,
@@ -87,16 +90,23 @@ import {
   NO_CARDS,
   NO_EXISTING_SUMMARY,
   NO_LISTS_CONTEXT,
+  NO_PREFERENCES_CONTEXT,
   NO_SUMMARY_CONTEXT,
+  NO_TASTE_PROFILE_CONTEXT,
+  PREFERENCES_CONTEXT,
   RECOMMEND_AGENT_PROMPT,
   ROUTER_PROMPT,
   SUMMARY_CONTEXT,
   SUMMARY_PROMPT,
+  TASTE_PROFILE_CONTEXT,
+  TASTE_PROFILE_PROMPT,
   TEXT_PROMPT,
 } from './prompts/conversation.prompts';
 import { createDuplicateToolCallMiddleware } from './tools/duplicate-tool-call.middleware';
 import { LibraryAgentToolsService } from './tools/library-agent-tools.service';
 import { CardSource, MediaCardCollector } from './tools/media-card-collector';
+import { PreferenceAgentToolsService } from './tools/preference-agent-tools.service';
+import { PreferenceRefs } from './tools/preference-refs';
 import { SeenMediaTracker } from './tools/seen-media-tracker';
 import { TmdbAgentToolsService } from './tools/tmdb-agent-tools.service';
 import { resolveCardLimit } from './utils/card-limit';
@@ -159,6 +169,7 @@ interface TurnContext {
   history: BaseMessage[];
   sharedValues: Record<string, string>;
   tracker: SeenMediaTracker;
+  preferenceRefs: PreferenceRefs;
 }
 
 interface AgentRun {
@@ -180,6 +191,7 @@ export class AiService {
     private readonly config: ConfigType<typeof geminiConfig>,
     private readonly tmdbAgentTools: TmdbAgentToolsService,
     private readonly libraryAgentTools: LibraryAgentToolsService,
+    private readonly preferenceAgentTools: PreferenceAgentToolsService,
     private readonly libraryToolsService: LibraryToolsService,
     private readonly tmdbService: TmdbService,
   ) {
@@ -204,11 +216,13 @@ export class AiService {
     request: ConversationRequestDto,
     onEvent: Emit,
   ): Promise<AiReplyDto> {
+    const preferenceRefs = new PreferenceRefs(request.preferences);
     const context: TurnContext = {
       request,
       history: this.buildConversationHistory(request.history),
-      sharedValues: this.buildSharedValues(request.lists, request.summary),
+      sharedValues: this.buildSharedValues(request, preferenceRefs),
       tracker: new SeenMediaTracker(),
+      preferenceRefs,
     };
 
     try {
@@ -255,6 +269,30 @@ export class AiService {
     }
 
     return summary;
+  }
+
+  /** Writes a short English taste profile from the library aggregates and rating trends in `source`. */
+  async generateTasteProfile(source: TasteProfileSourceDto): Promise<string> {
+    const prompt = fillTemplate(TASTE_PROFILE_PROMPT, {
+      MAX_WORDS: String(TASTE_PROFILE_MAX_WORDS),
+      DATA: JSON.stringify(source),
+    });
+
+    const profile = await this.withModelFallback(
+      this.preciseModels,
+      async (model) => {
+        const response = await model.invoke([new HumanMessage(prompt)], {
+          signal: AbortSignal.timeout(TASTE_PROFILE_DEADLINE_MS),
+        });
+        return getReplyText(response).trim();
+      },
+    );
+
+    if (!profile) {
+      throw new Error('Taste profile model returned an empty response');
+    }
+
+    return profile;
   }
 
   private async runGraph(
@@ -372,9 +410,12 @@ export class AiService {
     context: TurnContext,
     emit: Emit,
   ): Promise<ConversationStateUpdate> {
-    const tools = this.tmdbAgentTools
-      .createTools(context.tracker)
-      .filter((tool) => CHAT_TOOL_NAMES.has(tool.name));
+    const tools: ClientTool[] = [
+      ...this.tmdbAgentTools
+        .createTools(context.tracker)
+        .filter((tool) => CHAT_TOOL_NAMES.has(tool.name)),
+      ...this.createPreferenceTools(context),
+    ];
     const agent = this.createResearchAgent(
       tools,
       fillTemplate(CHAT_AGENT_PROMPT, context.sharedValues),
@@ -417,6 +458,7 @@ export class AiService {
     const tools: ClientTool[] = [
       ...this.libraryAgentTools.createTools(request.userId, tracker),
       ...(isLibrary ? [] : this.tmdbAgentTools.createTools(tracker)),
+      ...this.createPreferenceTools(context),
       collector.createTool(),
     ];
     const prompt = fillTemplate(
@@ -572,6 +614,13 @@ export class AiService {
     }
 
     return text;
+  }
+
+  private createPreferenceTools(context: TurnContext): ClientTool[] {
+    return this.preferenceAgentTools.createTools(
+      context.request.userId,
+      context.preferenceRefs,
+    );
   }
 
   private createResearchAgent(
@@ -836,9 +885,10 @@ export class AiService {
   }
 
   private buildSharedValues(
-    userLists: ListSummary[],
-    summary: string | null,
+    request: ConversationRequestDto,
+    preferenceRefs: PreferenceRefs,
   ): Record<string, string> {
+    const { lists: userLists, summary, tasteProfile } = request;
     const totalItems = userLists.reduce((sum, l) => sum + l.totalItems, 0);
 
     const listsContext =
@@ -849,7 +899,7 @@ export class AiService {
             LISTS_NAMES: userLists
               .map(
                 (l) =>
-                  `- "${this.sanitizeListName(l.name)}" (${l.totalItems} items)`,
+                  `- "${this.sanitizeText(l.name, MAX_LIST_NAME_LENGTH)}" (${l.totalItems} items)`,
               )
               .join('\n'),
           })
@@ -861,15 +911,39 @@ export class AiService {
       SUMMARY_CONTEXT: summary
         ? fillTemplate(SUMMARY_CONTEXT, { SUMMARY: summary })
         : NO_SUMMARY_CONTEXT,
+      TASTE_PROFILE_CONTEXT: tasteProfile
+        ? fillTemplate(TASTE_PROFILE_CONTEXT, {
+            GENERATED_AT: tasteProfile.generatedAt.toISOString().split('T')[0],
+            PROFILE: tasteProfile.text,
+          })
+        : NO_TASTE_PROFILE_CONTEXT,
+      PREFERENCES_CONTEXT: this.formatPreferences(preferenceRefs),
     };
   }
 
-  private sanitizeListName(name: string): string {
-    return name
+  private formatPreferences(preferenceRefs: PreferenceRefs): string {
+    const entries = preferenceRefs.entries;
+
+    if (entries.length === 0) {
+      return NO_PREFERENCES_CONTEXT;
+    }
+
+    return fillTemplate(PREFERENCES_CONTEXT, {
+      PREFERENCES: entries
+        .map(
+          ({ ref, text }) =>
+            `- [${ref}] ${this.sanitizeText(text, MAX_PREFERENCE_LENGTH)}`,
+        )
+        .join('\n'),
+    });
+  }
+
+  private sanitizeText(text: string, maxLength: number): string {
+    return text
       .replace(/["\p{Cc}]/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, MAX_LIST_NAME_LENGTH);
+      .slice(0, maxLength);
   }
 
   private buildConversationHistory(chatHistory: ChatMessage[]): BaseMessage[] {

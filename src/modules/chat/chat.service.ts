@@ -19,7 +19,9 @@ import {
 } from '../ai/dto/ai-stream-event.dto';
 import { toMediaKey } from '../ai/utils/media-key';
 import { ListService } from '../list/list.service';
+import { TasteProfileService } from '../profile/taste-profile.service';
 import { UserDto } from '../user/dto';
+import { UserPreferenceService } from '../user-preference/user-preference.service';
 
 import { ChatSummaryService } from './chat-summary.service';
 import {
@@ -43,6 +45,8 @@ export class ChatService {
     private readonly aiService: AiService,
     private readonly listService: ListService,
     private readonly chatSummaryService: ChatSummaryService,
+    private readonly tasteProfileService: TasteProfileService,
+    private readonly userPreferenceService: UserPreferenceService,
     @InjectRepository(ChatMessage)
     private readonly chatMessageRepository: Repository<ChatMessage>,
     private readonly i18n: TranslationService,
@@ -123,10 +127,13 @@ export class ChatService {
     let isUserMessageSaved = false;
 
     try {
-      const [userLists, previouslyRecommended] = await Promise.all([
-        this.listService.findCompletedListSummaries(user.id),
-        this.getRecommendedKeys(user.id),
-      ]);
+      const [userLists, previouslyRecommended, tasteProfile, preferences] =
+        await Promise.all([
+          this.listService.findCompletedListSummaries(user.id),
+          this.getRecommendedKeys(user.id),
+          this.tasteProfileService.findOne(user.id),
+          this.userPreferenceService.findAll(user.id),
+        ]);
 
       const userChatMessage = await this.chatMessageRepository.save(
         this.chatMessageRepository.create({
@@ -148,6 +155,8 @@ export class ChatService {
           language: user.language,
           lists: userLists,
           summary,
+          tasteProfile,
+          preferences,
           history,
           previouslyRecommended,
         },

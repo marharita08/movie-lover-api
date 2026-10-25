@@ -34,6 +34,8 @@ export const uk: Record<TranslationKeys, string> = {
   [TranslationKeys.VALIDATION_FAILED_ROWS]:
     'Помилка валідації щонайменше у {count} рядках. Перші помилки - {details}. Будь ласка, виправте помилки та спробуйте знову.',
   [TranslationKeys.ERROR_LIST_NOT_FOUND]: 'Список з ID {id} не знайдено',
+  [TranslationKeys.ERROR_PREFERENCE_NOT_FOUND]:
+    'Вподобання з ID {id} не знайдено',
   [TranslationKeys.ERROR_LIST_STILL_PROCESSING]:
     'Список ще обробляється. Будь ласка, спробуйте пізніше.',
   [TranslationKeys.ERROR_LIST_PROCESSING_FAILED]:

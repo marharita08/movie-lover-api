@@ -27,11 +27,13 @@ import { AccessTokenGuard } from './modules/auth/guards';
 import { ChatModule } from './modules/chat/chat.module';
 import { CsvParserModule } from './modules/csv-parser/csv-parser.module';
 import { ListModule } from './modules/list/list.module';
+import { ProfileModule } from './modules/profile/profile.module';
 import { TmdbModule } from './modules/tmdb/tmdb.module';
 import { TsLoader } from './modules/translation/i18n.loader';
 import { UserLanguageResolver } from './modules/translation/i18n.resolver';
 import { TranslationModule } from './modules/translation/translation.module';
 import { TypeormModule } from './modules/typeorm/typeorm.module';
+import { UserPreferenceModule } from './modules/user-preference/user-preference.module';
 
 @Module({
   imports: [
@@ -80,6 +82,8 @@ import { TypeormModule } from './modules/typeorm/typeorm.module';
     CsvParserModule,
     AiModule,
     ChatModule,
+    ProfileModule,
+    UserPreferenceModule,
     TranslationModule,
   ],
   providers: [

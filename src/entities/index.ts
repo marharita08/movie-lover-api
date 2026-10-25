@@ -9,4 +9,6 @@ export * from './otp.entity';
 export * from './person.entity';
 export * from './reset-password-token.entity';
 export * from './session.entity';
+export * from './taste-profile.entity';
 export * from './user.entity';
+export * from './user-preference.entity';

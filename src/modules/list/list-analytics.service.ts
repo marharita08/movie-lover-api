@@ -24,6 +24,8 @@ import {
   RatedTitle,
   RatedTitlesOrder,
   RatingSummary,
+  RatingTrend,
+  RatingTrends,
 } from './dto';
 import { ListService } from './list.service';
 
@@ -429,6 +431,31 @@ export class ListAnalyticsService {
     return result;
   }
 
+  /** Returns rated count, average rating and top genres per year of `dateRated` and for the last `recentMonths` months. */
+  async getRatingTrends(
+    scope: LibraryScope,
+    genresLimit: number,
+    recentMonths: number,
+  ): Promise<RatingTrends> {
+    await this.assertScopeReady(scope);
+
+    const [byYear, recent] = await Promise.all([
+      this.getRatingPeriods(
+        scope,
+        `EXTRACT(YEAR FROM li."dateRated")::int::text`,
+        genresLimit,
+      ),
+      this.getRatingPeriods(scope, `'recent'`, genresLimit, recentMonths),
+    ]);
+
+    return {
+      byYear,
+      recent: recent[0]
+        ? { ...recent[0], period: `last ${recentMonths} months` }
+        : null,
+    };
+  }
+
   /** Builds a query over the scope's media items, one row per item, joined as `media` with its rating as `li`. */
   createLibraryQuery(scope: LibraryScope): SelectQueryBuilder<ObjectLiteral> {
     const itemsQuery = this.listMediaItemsRepository
@@ -519,6 +546,61 @@ export class ListAnalyticsService {
       },
       {} as Record<string, number>,
     );
+  }
+
+  private async getRatingPeriods(
+    scope: LibraryScope,
+    periodExpression: string,
+    genresLimit: number,
+    sinceMonths?: number,
+  ): Promise<RatingTrend[]> {
+    const createRatedQuery = () => {
+      const qb = this.createLibraryQuery(scope)
+        .andWhere('li."userRating" IS NOT NULL')
+        .andWhere('li."dateRated" IS NOT NULL');
+
+      if (sinceMonths) {
+        qb.andWhere(
+          `li."dateRated" >= CURRENT_DATE - make_interval(months => :sinceMonths)`,
+          { sinceMonths },
+        );
+      }
+
+      return qb;
+    };
+
+    const [periods, genres]: [
+      { period: string; ratedCount: string; averageRating: string | null }[],
+      { period: string; genre: string }[],
+    ] = await Promise.all([
+      createRatedQuery()
+        .select(periodExpression, 'period')
+        .addSelect('COUNT(*)', 'ratedCount')
+        .addSelect('ROUND(AVG(li."userRating"), 2)', 'averageRating')
+        .groupBy('period')
+        .orderBy('period', 'ASC')
+        .getRawMany(),
+      createRatedQuery()
+        .select(periodExpression, 'period')
+        .addSelect('unnest(media.genres)', 'genre')
+        .addSelect('COUNT(*)', 'count')
+        .groupBy('period')
+        .addGroupBy('genre')
+        .orderBy('period', 'ASC')
+        .addOrderBy('count', 'DESC')
+        .addOrderBy('genre', 'ASC')
+        .getRawMany(),
+    ]);
+
+    return periods.map((row) => ({
+      period: row.period,
+      ratedCount: parseInt(row.ratedCount),
+      averageRating: this.parseNullableFloat(row.averageRating),
+      topGenres: genres
+        .filter((genreRow) => genreRow.period === row.period)
+        .slice(0, genresLimit)
+        .map((genreRow) => genreRow.genre),
+    }));
   }
 
   private async assertScopeReady(scope: LibraryScope) {

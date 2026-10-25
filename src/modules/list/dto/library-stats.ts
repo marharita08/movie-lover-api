@@ -44,3 +44,15 @@ export interface RatedTitle {
   userRating: number;
   dateRated: string | null;
 }
+
+export interface RatingTrend {
+  period: string;
+  ratedCount: number;
+  averageRating: number | null;
+  topGenres: string[];
+}
+
+export interface RatingTrends {
+  byYear: RatingTrend[];
+  recent: RatingTrend | null;
+}

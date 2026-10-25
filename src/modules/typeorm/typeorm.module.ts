@@ -16,7 +16,9 @@ import {
   Person,
   ResetPasswordToken,
   Session,
+  TasteProfile,
   User,
+  UserPreference,
 } from 'src/entities';
 
 @Module({
@@ -46,6 +48,8 @@ import {
           MediaItem,
           Person,
           MediaPerson,
+          TasteProfile,
+          UserPreference,
         ],
         synchronize: app.nodeEnv === NodeEnv.DEVELOPMENT,
         invalidWhereValuesBehavior: INVALID_WHERE_VALUES_BEHAVIOR,

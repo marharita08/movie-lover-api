@@ -17,6 +17,8 @@ import { TranslationService } from 'src/modules/translation/translation.service'
 import { AiService } from '../ai/ai.service';
 import { AiStreamEventType } from '../ai/dto/ai-stream-event.dto';
 import { ListService } from '../list/list.service';
+import { TasteProfileService } from '../profile/taste-profile.service';
+import { UserPreferenceService } from '../user-preference/user-preference.service';
 
 import { ChatService } from './chat.service';
 import { ChatSummaryService } from './chat-summary.service';
@@ -39,6 +41,14 @@ describe('ChatService', () => {
   const mockUser = { id: mockUserId, language: Language.UKRAINIAN };
 
   const mockLists = [{ name: 'My Movies', totalItems: 3 }];
+
+  const mockTasteProfile = {
+    userId: mockUserId,
+    text: 'Likes thrillers',
+    generatedAt: new Date('2026-10-01T00:00:00Z'),
+  };
+
+  const mockPreferences = [{ id: 'pref-1', text: "Doesn't like horror" }];
 
   const mockHistory = [
     { id: 'msg-1', text: 'Previous', author: MessageAuthor.USER },
@@ -93,6 +103,14 @@ describe('ChatService', () => {
         },
         { provide: AiService, useValue: aiService },
         { provide: ChatSummaryService, useValue: chatSummaryService },
+        {
+          provide: TasteProfileService,
+          useValue: { findOne: jest.fn().mockResolvedValue(mockTasteProfile) },
+        },
+        {
+          provide: UserPreferenceService,
+          useValue: { findAll: jest.fn().mockResolvedValue(mockPreferences) },
+        },
         {
           provide: ListService,
           useValue: { findCompletedListSummaries: jest.fn() },
@@ -172,7 +190,7 @@ describe('ChatService', () => {
       ]);
     });
 
-    it('should pass lists, summary, history and previously recommended keys to the AI', async () => {
+    it('should pass lists, summary, profile, preferences, history and previously recommended keys to the AI', async () => {
       await send();
 
       expect(chatMessageRepository.find).toHaveBeenCalledWith(
@@ -189,6 +207,8 @@ describe('ChatService', () => {
           language: Language.UKRAINIAN,
           lists: mockLists,
           summary: 'Likes sci-fi',
+          tasteProfile: mockTasteProfile,
+          preferences: mockPreferences,
           history: mockHistory,
           previouslyRecommended: new Set(['tv:1399', 'movie:603']),
         },

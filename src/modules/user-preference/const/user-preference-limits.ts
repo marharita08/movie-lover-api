@@ -1,0 +1,3 @@
+export const MAX_USER_PREFERENCES = 30;
+
+export const MAX_PREFERENCE_LENGTH = 200;
