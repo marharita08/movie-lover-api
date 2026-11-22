@@ -2,6 +2,8 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+
 import { ListService } from './list.service';
 import {
   LIST_PROCESSING_CONCURRENCY,
@@ -10,6 +12,7 @@ import {
 } from './const/list-processing-queue';
 
 @Processor(LIST_PROCESSING_QUEUE, { concurrency: LIST_PROCESSING_CONCURRENCY })
+@TraceCalls()
 export class ListProcessor extends WorkerHost {
   private readonly logger = new Logger(ListProcessor.name);
 

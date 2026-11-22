@@ -4,6 +4,7 @@ import * as z from 'zod';
 
 import { MAX_LIMIT } from 'src/const/max-limit';
 import { MediaType } from 'src/entities';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { LibrarySortField, SortOrder } from '../../list/dto';
 import { LibraryToolsService } from '../../list/library-tools.service';
@@ -16,6 +17,7 @@ const textFilterSchema = z.string().trim().min(1).max(TOOL_QUERY_MAX_LENGTH);
 const ratingSchema = z.number().int().min(1).max(10);
 
 @Injectable()
+@TraceCalls()
 export class LibraryAgentToolsService {
   constructor(private readonly libraryToolsService: LibraryToolsService) {}
 

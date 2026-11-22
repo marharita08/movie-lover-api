@@ -5,10 +5,12 @@ import { Repository } from 'typeorm';
 
 import { CLEANUP_SAFETY_BUFFER_MS } from 'src/const/cleanup-safety-buffer';
 import { Person } from 'src/entities';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { GetOrCreatePersonDto } from './dto/get-or-create-person.dto';
 
 @Injectable()
+@TraceCalls()
 export class PersonService {
   private readonly logger = new Logger(PersonService.name);
 

@@ -15,6 +15,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 
 import { MAX_UPLOAD_FILE_SIZE_BYTES } from 'src/const/max-upload-file-size';
 import { GetUser } from 'src/modules/auth/decorators';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { UserDto } from '../user/dto';
 
@@ -30,6 +31,7 @@ import { ListAnalyticsService } from './list-analytics.service';
 import { CsvFileValidator } from './validators/csv-file.validator';
 
 @Controller('list')
+@TraceCalls()
 export class ListController {
   constructor(
     private readonly listService: ListService,

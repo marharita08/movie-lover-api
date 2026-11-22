@@ -5,6 +5,7 @@ import { Queue } from 'bullmq';
 import { FindOptionsWhere, Raw, Repository } from 'typeorm';
 
 import { ChatMessage, ChatSummary } from 'src/entities';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { AiService } from '../ai/ai.service';
 import {
@@ -26,6 +27,7 @@ export interface ConversationContext {
 }
 
 @Injectable()
+@TraceCalls()
 export class ChatSummaryService {
   private readonly logger = new Logger(ChatSummaryService.name);
 

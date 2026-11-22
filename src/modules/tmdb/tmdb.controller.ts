@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 
 import { Language } from 'src/entities';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { Public } from '../auth/decorators';
 
@@ -23,6 +24,7 @@ import { TmdbService } from './tmdb.service';
 
 @Controller('tmdb')
 @Public()
+@TraceCalls()
 export class TmdbController {
   constructor(private readonly tmdbService: TmdbService) {}
 

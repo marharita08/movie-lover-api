@@ -5,10 +5,12 @@ import { Repository } from 'typeorm';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { User } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { CreateUserDto, UpdateUserDto, UserDto } from './dto';
 
 @Injectable()
+@TraceCalls()
 export class UserService {
   constructor(
     @InjectRepository(User)

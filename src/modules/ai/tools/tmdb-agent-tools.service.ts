@@ -3,6 +3,7 @@ import { tool } from 'langchain';
 import * as z from 'zod';
 
 import { MediaType } from 'src/entities';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import {
   DiscoverFiltersDto,
@@ -97,6 +98,7 @@ const discoverSchema = z.object({
 });
 
 @Injectable()
+@TraceCalls()
 export class TmdbAgentToolsService {
   constructor(private readonly tmdbService: TmdbService) {}
 

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 
 import { ListStatus, MediaType } from 'src/entities';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import {
   CheckInLibraryDto,
@@ -42,6 +43,7 @@ const LIST_NAMES_EXPRESSION = `ARRAY(
 )`;
 
 @Injectable()
+@TraceCalls()
 export class LibraryToolsService {
   constructor(private readonly listAnalyticsService: ListAnalyticsService) {}
 

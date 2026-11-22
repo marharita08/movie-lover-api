@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { UserPreference } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { MAX_USER_PREFERENCES } from './const/user-preference-limits';
 
@@ -23,6 +24,7 @@ const normalize = (text: string) =>
   text.trim().replace(/\s+/g, ' ').replace(/\.$/, '').toLowerCase();
 
 @Injectable()
+@TraceCalls()
 export class UserPreferenceService {
   constructor(
     @InjectRepository(UserPreference)

@@ -4,12 +4,14 @@ import { createHash } from 'crypto';
 import { Repository } from 'typeorm';
 
 import { TasteProfile } from 'src/entities';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { AiService } from '../ai/ai.service';
 import { TasteProfileSourceDto } from '../ai/dto/taste-profile-source.dto';
 import { LibraryToolsService } from '../list/library-tools.service';
 
 @Injectable()
+@TraceCalls()
 export class TasteProfileService {
   constructor(
     @InjectRepository(TasteProfile)

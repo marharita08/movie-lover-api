@@ -4,10 +4,12 @@ import { Repository } from 'typeorm';
 
 import { MediaPerson, PersonRole } from 'src/entities';
 import { PersonService } from 'src/modules/person/person.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { CastMemberDto, CrewMemberDto } from '../tmdb/dto';
 
 @Injectable()
+@TraceCalls()
 export class MediaPersonService {
   private readonly logger = new Logger(MediaPersonService.name);
 

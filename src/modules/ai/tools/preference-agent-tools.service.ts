@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { tool } from 'langchain';
 import * as z from 'zod';
 
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+
 import { MAX_PREFERENCE_LENGTH } from '../../user-preference/const/user-preference-limits';
 import { UserPreferenceService } from '../../user-preference/user-preference.service';
 
@@ -9,6 +11,7 @@ import { PreferenceRefs } from './preference-refs';
 import { toToolResult } from './tool-result';
 
 @Injectable()
+@TraceCalls()
 export class PreferenceAgentToolsService {
   constructor(private readonly userPreferenceService: UserPreferenceService) {}
 

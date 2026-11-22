@@ -1,6 +1,8 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+
 import { TasteProfileService } from './taste-profile.service';
 import {
   TASTE_PROFILE_QUEUE,
@@ -8,6 +10,7 @@ import {
 } from './const/taste-profile-queue';
 
 @Processor(TASTE_PROFILE_QUEUE)
+@TraceCalls()
 export class TasteProfileProcessor extends WorkerHost {
   constructor(private readonly tasteProfileService: TasteProfileService) {
     super();

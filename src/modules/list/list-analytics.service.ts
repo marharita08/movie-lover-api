@@ -12,6 +12,7 @@ import {
   Person,
   PersonRole,
 } from 'src/entities';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import {
   DimensionStat,
@@ -44,6 +45,7 @@ const PERSON_DIMENSION_ROLES: Partial<
 };
 
 @Injectable()
+@TraceCalls()
 export class ListAnalyticsService {
   constructor(
     @InjectRepository(List)

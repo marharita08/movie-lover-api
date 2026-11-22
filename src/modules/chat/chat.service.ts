@@ -11,6 +11,7 @@ import {
 } from 'src/entities';
 import { PaginatedResponseDto } from 'src/modules/tmdb/dto';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { AiService } from '../ai/ai.service';
 import {
@@ -38,6 +39,7 @@ const AI_EVENT_TYPES: Record<AiStreamEventType, ChatStreamEventType> = {
 };
 
 @Injectable()
+@TraceCalls()
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
 

@@ -12,6 +12,7 @@ import { Throttle } from '@nestjs/throttler';
 import { Observable } from 'rxjs';
 
 import { CHAT_MESSAGE_THROTTLE } from 'src/const/throttle-limits';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { GetUser } from '../auth/decorators';
 import { UserDto } from '../user/dto';
@@ -20,6 +21,7 @@ import { ChatService } from './chat.service';
 import { ChatHistoryQueryDto, ChatStreamEvent, SendMessageDto } from './dto';
 
 @Controller('chat')
+@TraceCalls()
 export class ChatController {
   constructor(private readonly chatService: ChatService) {}
 

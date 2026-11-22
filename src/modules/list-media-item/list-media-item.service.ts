@@ -4,10 +4,12 @@ import { Repository } from 'typeorm';
 
 import { ListMediaItem } from 'src/entities';
 import { MediaItemService } from 'src/modules/media-item/media-item.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { IMDBRow } from '../list/dto';
 
 @Injectable()
+@TraceCalls()
 export class ListMediaItemService {
   private readonly logger = new Logger(ListMediaItemService.name);
 

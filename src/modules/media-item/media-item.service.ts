@@ -15,11 +15,13 @@ import { PG_UNIQUE_VIOLATION } from 'src/const/pg-error-codes';
 import { MediaItem, MediaType, PersonRole } from 'src/entities';
 import { MediaPersonService } from 'src/modules/media-person/media-person.service';
 import { TmdbService } from 'src/modules/tmdb/tmdb.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 import { forEachBatch } from 'src/utils';
 
 import { IMDBRow } from '../list/dto';
 
 @Injectable()
+@TraceCalls()
 export class MediaItemService {
   private readonly logger = new Logger(MediaItemService.name);
 

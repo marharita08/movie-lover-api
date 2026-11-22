@@ -16,6 +16,7 @@ import { List, ListMediaItem, ListStatus } from 'src/entities';
 import { CsvParserService } from 'src/modules/csv-parser/csv-parser.service';
 import { ListMediaItemService } from 'src/modules/list-media-item/list-media-item.service';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 import { forEachBatch } from 'src/utils';
 
 import {
@@ -36,6 +37,7 @@ import {
 } from './const/list-processing-queue';
 
 @Injectable()
+@TraceCalls()
 export class ListService implements OnApplicationBootstrap {
   private readonly logger = new Logger(ListService.name);
 

@@ -14,6 +14,7 @@ import { ResetPasswordTokenService } from 'src/modules/reset-password-token/rese
 import { TranslationService } from 'src/modules/translation/translation.service';
 import { UserDto } from 'src/modules/user/dto';
 import { UserService } from 'src/modules/user/user.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 import { generateSessionId } from 'src/utils';
 
 import { OtpPurposeToEmailSubject } from '../const';
@@ -36,6 +37,7 @@ import { SessionService } from './session.service';
 import { TokenService } from './token.service';
 
 @Injectable()
+@TraceCalls({ redact: ['refresh', 'logout'] })
 export class AuthService {
   constructor(
     private readonly userService: UserService,

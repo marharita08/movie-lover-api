@@ -41,6 +41,8 @@ import {
   MediaType,
   MessageAuthor,
 } from 'src/entities';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+import { isTraceEnabled } from 'src/tracing/trace-log';
 
 import { LibraryToolsService } from '../list/library-tools.service';
 import { TmdbService } from '../tmdb/tmdb.service';
@@ -109,6 +111,7 @@ import { PreferenceAgentToolsService } from './tools/preference-agent-tools.serv
 import { PreferenceRefs } from './tools/preference-refs';
 import { SeenMediaTracker } from './tools/seen-media-tracker';
 import { TmdbAgentToolsService } from './tools/tmdb-agent-tools.service';
+import { TraceCallbackHandler } from './tracing/trace-callback.handler';
 import { resolveCardLimit } from './utils/card-limit';
 import { formatAssistantMessage } from './utils/chat-history';
 import { toMediaKey } from './utils/media-key';
@@ -144,6 +147,17 @@ enum GraphNode {
   TEXT = 'write_text',
 }
 
+const traceConfig = (prompt?: string) => ({
+  ...(prompt ? { metadata: { prompt } } : {}),
+  ...(isTraceEnabled()
+    ? {
+        callbacks: [
+          new TraceCallbackHandler(new Set<string>(Object.values(GraphNode))),
+        ],
+      }
+    : {}),
+});
+
 const INTENT_NODES = {
   [ChatIntent.CHAT]: GraphNode.CHAT_AGENT,
   [ChatIntent.LIBRARY_QUERY]: GraphNode.LIBRARY_AGENT,
@@ -177,6 +191,7 @@ interface AgentRun {
   error?: unknown;
 }
 
+@TraceCalls()
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);
@@ -259,6 +274,7 @@ export class AiService {
       async (model) => {
         const response = await model.invoke([new HumanMessage(prompt)], {
           signal: AbortSignal.timeout(SUMMARY_DEADLINE_MS),
+          ...traceConfig('SUMMARY_PROMPT'),
         });
         return getReplyText(response).trim();
       },
@@ -283,6 +299,7 @@ export class AiService {
       async (model) => {
         const response = await model.invoke([new HumanMessage(prompt)], {
           signal: AbortSignal.timeout(TASTE_PROFILE_DEADLINE_MS),
+          ...traceConfig('TASTE_PROFILE_PROMPT'),
         });
         return getReplyText(response).trim();
       },
@@ -302,7 +319,7 @@ export class AiService {
     const graph = this.buildGraph(context);
     const stream = await graph.stream(
       { trace: [], cards: [], mediaItems: [], text: '', isError: false },
-      { streamMode: ['custom', 'values'] },
+      { streamMode: ['custom', 'values'], ...traceConfig() },
     );
 
     let finalState: ConversationStateType | undefined;
@@ -397,6 +414,7 @@ export class AiService {
             .withStructuredOutput(routerDecisionSchema, { name: 'route' })
             .invoke(messages, {
               signal: AbortSignal.timeout(TEXT_DEADLINE_MS),
+              metadata: { prompt: 'ROUTER_PROMPT' },
             }),
       );
       return { decision: routerDecisionSchema.parse(decision) };
@@ -423,7 +441,12 @@ export class AiService {
       new Set(),
     );
 
-    const { trace, error } = await this.runAgent(agent, context, emit);
+    const { trace, error } = await this.runAgent(
+      agent,
+      context,
+      emit,
+      'CHAT_AGENT_PROMPT',
+    );
 
     if (error) {
       this.logger.warn(
@@ -478,7 +501,12 @@ export class AiService {
       new Set([collector.toolName]),
     );
 
-    const { trace, error } = await this.runAgent(agent, context, emit);
+    const { trace, error } = await this.runAgent(
+      agent,
+      context,
+      emit,
+      isLibrary ? 'LIBRARY_AGENT_PROMPT' : 'RECOMMEND_AGENT_PROMPT',
+    );
     const cards = collector.cards;
 
     if (error) {
@@ -594,6 +622,7 @@ export class AiService {
     try {
       const stream = await model.stream(messages, {
         signal: AbortSignal.timeout(TEXT_DEADLINE_MS),
+        metadata: { prompt: 'TEXT_PROMPT' },
       });
 
       for await (const chunk of stream) {
@@ -661,19 +690,22 @@ export class AiService {
     agent: ResearchAgent,
     context: TurnContext,
     emit: Emit,
+    promptName: string,
   ): Promise<AgentRun> {
     const inputCount = context.history.length;
     let messages: BaseMessage[] = context.history;
 
     try {
-      const stream = await agent.stream(
-        { messages: context.history },
-        {
-          streamMode: 'values',
-          signal: AbortSignal.timeout(AGENT_DEADLINE_MS),
-          recursionLimit: AGENT_RECURSION_LIMIT,
-        },
-      );
+      const stream = await agent
+        .withConfig({ metadata: { prompt: promptName } })
+        .stream(
+          { messages: context.history },
+          {
+            streamMode: 'values',
+            signal: AbortSignal.timeout(AGENT_DEADLINE_MS),
+            recursionLimit: AGENT_RECURSION_LIMIT,
+          },
+        );
 
       for await (const chunk of stream as AsyncIterable<{
         messages: BaseMessage[];

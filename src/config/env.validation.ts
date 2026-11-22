@@ -9,6 +9,11 @@ export const envValidationSchema = Joi.object({
     .default(NodeEnv.DEVELOPMENT),
   PORT: Joi.number().default(3001),
   FRONTEND_URL: Joi.string().uri().required(),
+  TRACE_CALLS: Joi.boolean().when('NODE_ENV', {
+    is: NodeEnv.DEVELOPMENT,
+    then: Joi.boolean().default(true),
+    otherwise: Joi.boolean().default(false),
+  }),
 
   // JWT
   JWT_SECRET: Joi.string().required(),

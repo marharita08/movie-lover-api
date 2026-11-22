@@ -16,6 +16,7 @@ import { tmdbConfig } from 'src/config';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { Language, MediaType } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 import { toSnakeCase } from 'src/utils';
 
 import {
@@ -62,6 +63,7 @@ import { PaginatedResponseDto } from './dto/paginated-response.dto';
 import { TvShowSearchQueryDto } from './dto/tv-show-search-query.dto';
 
 @Injectable()
+@TraceCalls()
 export class TmdbService {
   private readonly http: AxiosInstance;
   private readonly logger = new Logger(TmdbService.name);

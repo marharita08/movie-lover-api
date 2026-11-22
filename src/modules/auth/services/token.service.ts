@@ -12,6 +12,7 @@ import { jwtConfig } from 'src/config/jwt.config';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { Session } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 import { hashToken, isTokenHashMatch } from 'src/utils';
 
 import { JwtPayloadDto } from '../dto/jwt-payload.dto';
@@ -19,6 +20,7 @@ import { JwtPayloadDto } from '../dto/jwt-payload.dto';
 import { SessionService } from './session.service';
 
 @Injectable()
+@TraceCalls({ redact: 'all' })
 export class TokenService {
   private readonly logger = new Logger(TokenService.name);
 

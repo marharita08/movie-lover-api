@@ -20,6 +20,7 @@ import {
   OTP_SEND_THROTTLE,
   OTP_VERIFY_THROTTLE,
 } from 'src/const/throttle-limits';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { GetUser, Public } from './decorators';
 import type { AuthUserDto } from './dto';
@@ -47,6 +48,7 @@ const COOKIE_OPTIONS: CookieOptions = {
 const COOKIE_KEY = 'refreshToken';
 
 @Controller('auth')
+@TraceCalls()
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 

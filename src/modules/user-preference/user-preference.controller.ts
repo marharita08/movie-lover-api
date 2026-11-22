@@ -1,10 +1,13 @@
 import { Controller, Delete, Get, Param, ParseUUIDPipe } from '@nestjs/common';
 
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+
 import { GetUser } from '../auth/decorators';
 
 import { UserPreferenceService } from './user-preference.service';
 
 @Controller('preferences')
+@TraceCalls()
 export class UserPreferenceController {
   constructor(private readonly userPreferenceService: UserPreferenceService) {}
 

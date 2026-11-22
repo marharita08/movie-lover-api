@@ -6,11 +6,13 @@ import { Repository } from 'typeorm';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { Otp, OtpPurpose } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 const RESEND_COOLDOWN_MS = 60_000;
 const MAX_VERIFY_ATTEMPTS = 5;
 
 @Injectable()
+@TraceCalls({ redact: 'all' })
 export class OtpService {
   constructor(
     @InjectRepository(Otp)

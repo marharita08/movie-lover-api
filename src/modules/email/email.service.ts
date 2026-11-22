@@ -14,8 +14,10 @@ import {
 import { brevoConfig } from 'src/config';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 @Injectable()
+@TraceCalls({ redact: ['sendEmail'] })
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
   private readonly client: TransactionalEmailsApi;

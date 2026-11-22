@@ -204,7 +204,8 @@ describe('AiService', () => {
     agentStream = jest.fn();
     routerInvoke = jest.fn();
     onEvent = jest.fn();
-    (createAgent as jest.Mock).mockReturnValue({ stream: agentStream });
+    const agent = { stream: agentStream, withConfig: () => agent };
+    (createAgent as jest.Mock).mockReturnValue(agent);
     libraryToolsService = { checkInLibrary: jest.fn().mockResolvedValue([]) };
     tmdbService = {
       movieDetails: jest.fn().mockResolvedValue({
