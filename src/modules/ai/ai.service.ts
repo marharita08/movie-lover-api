@@ -191,7 +191,7 @@ interface AgentRun {
   error?: unknown;
 }
 
-@TraceCalls()
+@TraceCalls({ redact: ['createModel'] })
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);

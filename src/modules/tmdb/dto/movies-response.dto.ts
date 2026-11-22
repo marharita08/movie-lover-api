@@ -1,6 +1,4 @@
-import { PaginatedResponseDto } from './paginated-response.dto';
-
-export interface MovieDto {
+export class MovieDto {
   adult: boolean;
   backdropPath: string | null;
   genreIds: number[];
@@ -17,4 +15,9 @@ export interface MovieDto {
   voteCount: number;
 }
 
-export type MoviesResponseDto = PaginatedResponseDto<MovieDto>;
+export class MoviesResponseDto {
+  page: number;
+  results: MovieDto[];
+  totalPages: number;
+  totalResults: number;
+}

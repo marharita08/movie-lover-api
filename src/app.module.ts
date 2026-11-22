@@ -26,6 +26,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { AccessTokenGuard } from './modules/auth/guards';
 import { ChatModule } from './modules/chat/chat.module';
 import { CsvParserModule } from './modules/csv-parser/csv-parser.module';
+import { HealthModule } from './modules/health/health.module';
 import { ListModule } from './modules/list/list.module';
 import { ProfileModule } from './modules/profile/profile.module';
 import { TmdbModule } from './modules/tmdb/tmdb.module';
@@ -85,6 +86,7 @@ import { UserPreferenceModule } from './modules/user-preference/user-preference.
     ProfileModule,
     UserPreferenceModule,
     TranslationModule,
+    HealthModule,
   ],
   providers: [
     {

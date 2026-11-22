@@ -1,0 +1,2 @@
+export const DATABASE_PING_TIMEOUT_MS = 1500;
+export const REDIS_PING_TIMEOUT_MS = 1500;

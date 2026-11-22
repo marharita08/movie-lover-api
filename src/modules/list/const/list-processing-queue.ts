@@ -1,6 +1,6 @@
 import { JobsOptions } from 'bullmq';
 
-import { IMDBRow } from '../dto/imdb-row';
+import { IMDBRow } from '../dto/imdb-row.dto';
 
 export const LIST_PROCESSING_QUEUE = 'list-processing';
 

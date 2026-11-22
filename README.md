@@ -68,6 +68,8 @@ Create a `.env` file in the root directory:
 NODE_ENV=development
 PORT=3001
 FRONTEND_URL=http://localhost:5173
+# Optional: call tracing, defaults to true in development and false otherwise
+TRACE_CALLS=true
 
 # JWT
 JWT_SECRET=your_jwt_secret
@@ -128,8 +130,17 @@ npm run migration:revert
 
 ### Running with Docker
 ```bash
-docker compose up --build
+# Development: backend with hot reload, PostgreSQL and Redis
+docker compose -f docker-compose.dev.yml up --build
+
+# Production: prebuilt image from GHCR and Redis, with an external PostgreSQL
+docker compose up
 ```
+
+### Call Tracing
+When `TRACE_CALLS` is enabled, the app logs every service and controller method call with its
+arguments, result and duration, along with the AI graph steps, model thoughts and tool calls.
+Values are truncated and secrets are masked. Logs go to the console and to `logs/trace.log`.
 
 ### Tests
 ```bash

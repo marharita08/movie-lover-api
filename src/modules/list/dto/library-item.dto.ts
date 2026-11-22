@@ -5,7 +5,7 @@ import {
   ListBreakdown,
   RatedTitle,
   RatingSummary,
-} from './library-stats';
+} from './library-stats.dto';
 
 export interface LibraryItem {
   tmdbId: number | null;

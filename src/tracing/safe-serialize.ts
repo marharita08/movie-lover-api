@@ -4,7 +4,8 @@ import { isObservable } from 'rxjs';
 export const TRACE_MAX_LENGTH = 100;
 
 const MASK = '"***"';
-const SENSITIVE_KEY = /password|secret|credential|otp|token$|hash$|^code$/i;
+const SENSITIVE_KEY =
+  /password|secret|credential|otp|token$|hash$|^code$|api_?key|private_?key|access_?key|authorization|cookie/i;
 class LimitReachedError extends Error {}
 
 /** Returns whether a property with this name holds a secret that must be masked. */

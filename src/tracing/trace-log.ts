@@ -1,4 +1,6 @@
 import { Logger } from '@nestjs/common';
+import { AsyncLocalStorage } from 'async_hooks';
+import type { NextFunction, Request, Response } from 'express';
 import { createWriteStream, mkdirSync, WriteStream } from 'fs';
 import { join } from 'path';
 
@@ -6,10 +8,23 @@ const TRACE_LOG_DIR = join(process.cwd(), 'logs');
 const TRACE_LOG_FILE = join(TRACE_LOG_DIR, 'trace.log');
 
 const loggers = new Map<string, Logger>();
+const suppressedContext = new AsyncLocalStorage<true>();
 let fileStream: WriteStream | undefined;
 
-/** Returns whether call tracing is enabled via the `TRACE_CALLS` env variable. */
-export const isTraceEnabled = (): boolean => process.env.TRACE_CALLS === 'true';
+/** Returns whether call tracing is enabled via `TRACE_CALLS` and not suppressed for the current call chain. */
+export const isTraceEnabled = (): boolean =>
+  process.env.TRACE_CALLS === 'true' && !suppressedContext.getStore();
+
+/** Runs `fn` so that no calls made from it, synchronously or asynchronously, are traced. */
+export const runWithoutTracing = <T>(fn: () => T): T =>
+  suppressedContext.run(true, fn);
+
+/** Express middleware that disables tracing for the rest of the request. */
+export const skipTracingMiddleware = (
+  _req: Request,
+  _res: Response,
+  next: NextFunction,
+): void => runWithoutTracing(next);
 
 const getLogger = (context: string): Logger => {
   let logger = loggers.get(context);

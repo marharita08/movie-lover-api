@@ -1,24 +1,44 @@
-export interface CollectionDto {
+export class CollectionDto {
   id: number;
   name: string;
   posterPath: string | null;
   backdropPath: string | null;
 }
 
-export interface KeywordDto {
+export class KeywordDto {
   id: number;
   name: string;
 }
 
-export interface MovieDetailsResponseDto {
+export class GenreDto {
+  id: number;
+  name: string;
+}
+
+export class ProductionCompanyDto {
+  id: number;
+  logoPath: string | null;
+  name: string;
+  originCountry: string;
+}
+
+export class ProductionCountryDto {
+  iso31661: string;
+  name: string;
+}
+
+export class SpokenLanguageDto {
+  iso6391: string;
+  name: string;
+  englishName: string;
+}
+
+export class MovieDetailsResponseDto {
   adult: boolean;
   backdropPath: string | null;
   belongsToCollection: CollectionDto | null;
   budget: number;
-  genres: {
-    id: number;
-    name: string;
-  }[];
+  genres: GenreDto[];
   homepage: string | null;
   id: number;
   imdbId: string | null;
@@ -27,24 +47,12 @@ export interface MovieDetailsResponseDto {
   overview: string | null;
   popularity: number;
   posterPath: string | null;
-  productionCompanies: {
-    id: number;
-    logoPath: string | null;
-    name: string;
-    originCountry: string;
-  }[];
-  productionCountries: {
-    iso31661: string;
-    name: string;
-  }[];
+  productionCompanies: ProductionCompanyDto[];
+  productionCountries: ProductionCountryDto[];
   releaseDate: string | null;
   revenue: number;
   runtime: number | null;
-  spokenLanguages: {
-    iso6391: string;
-    name: string;
-    englishName: string;
-  }[];
+  spokenLanguages: SpokenLanguageDto[];
   status: string;
   tagline: string | null;
   title: string;

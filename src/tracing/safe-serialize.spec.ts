@@ -21,6 +21,15 @@ describe('safeSerialize', () => {
     );
   });
 
+  it('masks an api key nested inside a model instance', () => {
+    expect(
+      safeSerialize(
+        { lc_kwargs: { model: 'gemini-2.5-flash', apiKey: 'AIza-secret' } },
+        500,
+      ),
+    ).toBe('{"lc_kwargs":{"model":"gemini-2.5-flash","apiKey":"***"}}');
+  });
+
   it('marks circular references', () => {
     const list: Record<string, unknown> = { id: 1 };
     list.self = list;
@@ -56,12 +65,22 @@ describe('safeSerialize', () => {
 });
 
 describe('isSensitiveKey', () => {
-  it.each(['password', 'newPassword', 'accessToken', 'token', 'passwordHash'])(
-    'treats %s as sensitive',
-    (key) => expect(isSensitiveKey(key)).toBe(true),
-  );
+  it.each([
+    'password',
+    'newPassword',
+    'accessToken',
+    'token',
+    'passwordHash',
+    'apiKey',
+    'api_key',
+    'GEMINI_API_KEY',
+    'privateKey',
+    'accessKeyId',
+    'authorization',
+    'cookie',
+  ])('treats %s as sensitive', (key) => expect(isSensitiveKey(key)).toBe(true));
 
-  it.each(['tokens', 'input_tokens', 'title', 'userId'])(
+  it.each(['tokens', 'input_tokens', 'title', 'userId', 'key', 'cacheKey'])(
     'treats %s as safe',
     (key) => expect(isSensitiveKey(key)).toBe(false),
   );

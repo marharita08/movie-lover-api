@@ -1,4 +1,4 @@
-export interface PersonResponseDto {
+export class PersonResponseDto {
   adult: boolean;
   alsoKnownAs: string[];
   biography: string;

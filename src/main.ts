@@ -7,6 +7,9 @@ import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { appConfig } from './config';
 import { injectUserMiddleware } from './modules/auth/middleware/inject-user.middleware';
+import { HEALTH_PATH } from './modules/health/const/health-path';
+import { setupSwagger } from './swagger/setup-swagger';
+import { skipTracingMiddleware } from './tracing/trace-log';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -14,6 +17,7 @@ async function bootstrap() {
 
   const config = app.get<ConfigType<typeof appConfig>>(appConfig.KEY);
 
+  app.use(`/${HEALTH_PATH}`, skipTracingMiddleware);
   app.use(helmet());
   app.enableCors({
     origin: config.frontendUrl,
@@ -32,6 +36,8 @@ async function bootstrap() {
       validateCustomDecorators: true,
     }),
   );
+
+  setupSwagger(app);
 
   await app.listen(config.port);
 }
