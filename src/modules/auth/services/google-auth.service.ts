@@ -10,10 +10,8 @@ import { OAuth2Client } from 'google-auth-library';
 import { googleOAuthConfig } from 'src/config/google-oauth.config';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { TranslationService } from 'src/modules/translation/translation.service';
-import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 @Injectable()
-@TraceCalls({ redact: 'all' })
 export class GoogleAuthService {
   private client: OAuth2Client;
   private clientId?: string;

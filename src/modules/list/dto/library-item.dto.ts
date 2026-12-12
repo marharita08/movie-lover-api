@@ -21,6 +21,26 @@ export interface LibraryItem {
   lists: string[];
 }
 
+export interface TasteDataLimits {
+  titles: number;
+  genres: number;
+  keywords: number;
+  directors: number;
+}
+
+export interface TasteData {
+  favoriteTitles: RatedTitle[];
+  genres: DimensionStat[];
+  keywords: DimensionStat[];
+  directors: DimensionStat[];
+}
+
+export interface LibraryQueryResult {
+  results: LibraryItem[];
+  totalResults: number;
+  nextOffset: number | null;
+}
+
 export interface LibraryProfile {
   summary: RatingSummary;
   lists: ListBreakdown[];

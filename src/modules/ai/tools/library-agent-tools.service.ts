@@ -55,15 +55,23 @@ export class LibraryAgentToolsService {
       {
         name: 'query_library',
         description:
-          "Returns titles from the user's lists matching the filters. Each title includes the names of the lists it belongs to and the user's rating, if any.",
+          "Returns titles from the user's lists matching the filters, with totalResults and nextOffset (null on the last page). Each title includes the names of the lists it belongs to and the user's rating, if any.",
         schema: z.object({
           list: textFilterSchema.optional().describe('Exact list name'),
           genre: textFilterSchema.optional(),
           person: textFilterSchema
             .optional()
             .describe('Exact actor or director name'),
-          company: textFilterSchema.optional(),
-          keyword: textFilterSchema.optional(),
+          company: textFilterSchema
+            .optional()
+            .describe(
+              'Words of a production company name, case-insensitive: "Marvel" matches "Marvel Studios" and "Marvel Entertainment". Use it for studio or franchise questions (Marvel, DC, Pixar, Disney).',
+            ),
+          keyword: textFilterSchema
+            .optional()
+            .describe(
+              'Words of a TMDB keyword, case-insensitive: "mcu" for Marvel Cinematic Universe titles only, "time travel".',
+            ),
           collection: textFilterSchema
             .optional()
             .describe('Part of a collection name, e.g. "Avengers"'),
@@ -83,6 +91,14 @@ export class LibraryAgentToolsService {
             .optional(),
           sortOrder: z.enum([SortOrder.ASC, SortOrder.DESC]).optional(),
           limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
+          offset: z
+            .number()
+            .int()
+            .min(0)
+            .optional()
+            .describe(
+              'Number of matching titles to skip; pass nextOffset from the previous result to get the next page',
+            ),
         }),
       },
     );
@@ -94,12 +110,16 @@ export class LibraryAgentToolsService {
             tmdbIds,
           });
           items.forEach((item) => tracker.add(item.type, item.tmdbId));
-          return items;
+          const foundIds = new Set(items.map((item) => item.tmdbId));
+          return {
+            inLibrary: items,
+            notInLibrary: tmdbIds.filter((tmdbId) => !foundIds.has(tmdbId)),
+          };
         }),
       {
         name: 'check_in_library',
         description:
-          "Returns which of the given TMDB ids are already in the user's lists, with list names and the user's rating.",
+          "Splits the given TMDB ids into inLibrary (items in the user's lists, with list names and the user's rating) and notInLibrary (ids not in any list).",
         schema: z.object({
           tmdbIds: z.array(z.number().int().positive()).min(1).max(MAX_LIMIT),
         }),

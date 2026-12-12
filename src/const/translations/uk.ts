@@ -72,6 +72,8 @@ export const uk: Record<TranslationKeys, string> = {
     'Запит не може бути оброблений через обмеження безпеки. Будь ласка, змініть формулювання та спробуйте ще раз.',
   [TranslationKeys.ERROR_AI_UNEXPECTED_ERROR]:
     'Неочікувана помилка сталася при отриманні відповіді від ШІ.',
+  [TranslationKeys.ERROR_AI_STEP_LIMIT]:
+    'Не вдалося завершити пошук цього разу. Спробуйте ще раз або уточніть запит.',
   [TranslationKeys.ERROR_CSV_NO_FILE]: 'Файл не надано',
   [TranslationKeys.ERROR_CSV_INVALID_EXTENSION]:
     'Невірне розширення файлу. Очікується .csv, але отримано {extension}',

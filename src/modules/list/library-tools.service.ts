@@ -3,17 +3,21 @@ import { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 
 import { ListStatus, MediaType } from 'src/entities';
 import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+import { escapeLikePattern, toWordMatchPattern } from 'src/utils';
 
 import {
   CheckInLibraryDto,
   LibraryItem,
   LibraryProfile,
+  LibraryQueryResult,
   LibrarySortField,
   LibraryStatsDimension,
   QueryLibraryDto,
   RatedTitlesOrder,
   RatingTrends,
   SortOrder,
+  TasteData,
+  TasteDataLimits,
 } from './dto';
 import { ListAnalyticsService } from './list-analytics.service';
 import {
@@ -120,6 +124,35 @@ export class LibraryToolsService {
     };
   }
 
+  async getTasteData(
+    userId: string,
+    limits: TasteDataLimits,
+  ): Promise<TasteData> {
+    const scope = { userId };
+    const analytics = this.listAnalyticsService;
+
+    const [favoriteTitles, genres, keywords, directors] = await Promise.all([
+      analytics.getRatedTitles(scope, RatedTitlesOrder.TOP, limits.titles),
+      analytics.getDimensionStats(
+        scope,
+        LibraryStatsDimension.GENRE,
+        limits.genres,
+      ),
+      analytics.getDimensionStats(
+        scope,
+        LibraryStatsDimension.KEYWORD,
+        limits.keywords,
+      ),
+      analytics.getDimensionStats(
+        scope,
+        LibraryStatsDimension.DIRECTOR,
+        limits.directors,
+      ),
+    ]);
+
+    return { favoriteTitles, genres, keywords, directors };
+  }
+
   async getRatingTrends(userId: string): Promise<RatingTrends> {
     return this.listAnalyticsService.getRatingTrends(
       { userId },
@@ -131,11 +164,12 @@ export class LibraryToolsService {
   async queryLibrary(
     userId: string,
     filters: QueryLibraryDto,
-  ): Promise<{ results: LibraryItem[]; totalResults: number }> {
+  ): Promise<LibraryQueryResult> {
     const {
       sortBy = LibrarySortField.USER_RATING,
       sortOrder = SortOrder.DESC,
       limit = 20,
+      offset = 0,
     } = filters;
 
     const qb = this.createItemsQuery(userId)
@@ -146,16 +180,20 @@ export class LibraryToolsService {
         'NULLS LAST',
       )
       .addOrderBy('media.title', 'ASC')
-      .limit(limit);
+      .limit(limit)
+      .offset(offset);
 
     this.applyFilters(qb, filters);
 
     const rows: (LibraryItemRow & { totalCount: string })[] =
       await qb.getRawMany();
+    const totalResults = rows.length > 0 ? parseInt(rows[0].totalCount) : 0;
+    const end = offset + rows.length;
 
     return {
       results: rows.map((row) => this.toLibraryItem(row)),
-      totalResults: rows.length > 0 ? parseInt(rows[0].totalCount) : 0,
+      totalResults,
+      nextOffset: end < totalResults ? end : null,
     };
   }
 
@@ -214,14 +252,14 @@ export class LibraryToolsService {
     }
 
     if (filters.company) {
-      qb.andWhere(this.arrayContainsCondition('media.companies', 'company'), {
-        company: filters.company,
+      qb.andWhere(this.arrayWordMatchCondition('media.companies', 'company'), {
+        company: toWordMatchPattern(filters.company),
       });
     }
 
     if (filters.keyword) {
-      qb.andWhere(this.arrayContainsCondition('media.keywords', 'keyword'), {
-        keyword: filters.keyword,
+      qb.andWhere(this.arrayWordMatchCondition('media.keywords', 'keyword'), {
+        keyword: toWordMatchPattern(filters.keyword),
       });
     }
 
@@ -239,7 +277,7 @@ export class LibraryToolsService {
 
     if (filters.collection) {
       qb.andWhere('media.collectionName ILIKE :collection', {
-        collection: `%${filters.collection}%`,
+        collection: `%${escapeLikePattern(filters.collection)}%`,
       });
     }
 
@@ -270,6 +308,10 @@ export class LibraryToolsService {
 
   private arrayContainsCondition(column: string, parameter: string): string {
     return `EXISTS (SELECT 1 FROM unnest(${column}) AS value WHERE LOWER(value) = LOWER(:${parameter}))`;
+  }
+
+  private arrayWordMatchCondition(column: string, parameter: string): string {
+    return `EXISTS (SELECT 1 FROM unnest(${column}) AS value WHERE value ~* :${parameter})`;
   }
 
   private toLibraryItem(row: LibraryItemRow): LibraryItem {

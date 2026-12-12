@@ -25,7 +25,6 @@ import {
   ACCESS_TOKEN_AUTH,
   REFRESH_TOKEN_AUTH,
 } from 'src/swagger/setup-swagger';
-import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { UserDto } from '../user/dto';
 
@@ -60,7 +59,6 @@ const COOKIE_OPTIONS: CookieOptions = {
 
 @ApiTags('auth')
 @Controller('auth')
-@TraceCalls()
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 

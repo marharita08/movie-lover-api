@@ -33,6 +33,7 @@ import {
   UserPreference,
 } from 'src/entities';
 
+import { TasteData } from '../list/dto';
 import { LibraryToolsService } from '../list/library-tools.service';
 import { TmdbService } from '../tmdb/tmdb.service';
 import { TranslationService } from '../translation/translation.service';
@@ -45,6 +46,7 @@ import {
   DEFAULT_CARD_LIMIT,
   GeminiModel,
   MAX_CARD_LIMIT,
+  TASTE_DIGEST_LIMITS,
 } from './const/const';
 import { AiStreamEventType } from './dto/ai-stream-event.dto';
 import { ConversationRequestDto } from './dto/conversation-request.dto';
@@ -114,13 +116,23 @@ const decision = (
   ...overrides,
 });
 
+const EMPTY_TASTE_DATA: TasteData = {
+  favoriteTitles: [],
+  genres: [],
+  keywords: [],
+  directors: [],
+};
+
 describe('AiService', () => {
   let service: AiService;
   let tracker: SeenMediaTracker;
   let agentStream: jest.Mock;
   let routerInvoke: jest.Mock;
   let onEvent: jest.Mock;
-  let libraryToolsService: { checkInLibrary: jest.Mock };
+  let libraryToolsService: {
+    checkInLibrary: jest.Mock;
+    getTasteData: jest.Mock;
+  };
   let tmdbService: { movieDetails: jest.Mock; getTVShowDetails: jest.Mock };
   let preferenceTools: { createTools: jest.Mock };
 
@@ -208,7 +220,10 @@ describe('AiService', () => {
     onEvent = jest.fn();
     const agent = { stream: agentStream, withConfig: () => agent };
     (createAgent as jest.Mock).mockReturnValue(agent);
-    libraryToolsService = { checkInLibrary: jest.fn().mockResolvedValue([]) };
+    libraryToolsService = {
+      checkInLibrary: jest.fn().mockResolvedValue([]),
+      getTasteData: jest.fn().mockResolvedValue(EMPTY_TASTE_DATA),
+    };
     tmdbService = {
       movieDetails: jest.fn().mockResolvedValue({
         id: 603,
@@ -302,11 +317,12 @@ describe('AiService', () => {
 
     const { middleware } = agentParams();
     expect(middleware[0]).toBe('limit');
-    expect(middleware[1]).toBe('toolLimit');
-    expect(middleware[2]).toMatchObject({
+    expect(middleware[1]).toMatchObject({ name: 'FinalStepMiddleware' });
+    expect(middleware[2]).toBe('toolLimit');
+    expect(middleware[3]).toMatchObject({
       name: 'DuplicateToolCallMiddleware',
     });
-    expect(middleware.slice(3)).toEqual(['fallback', 'retry']);
+    expect(middleware.slice(4)).toEqual(['fallback', 'retry']);
     expect(toolCallLimitMiddleware).toHaveBeenCalledWith(
       expect.objectContaining({ exitBehavior: 'continue' }),
     );
@@ -704,6 +720,53 @@ describe('AiService', () => {
       expect(refs.resolve('p2')).toBe('uuid-2');
     });
 
+    it('should include the taste data from the library in the recommend prompt', async () => {
+      libraryToolsService.getTasteData.mockResolvedValue({
+        ...EMPTY_TASTE_DATA,
+        favoriteTitles: [
+          {
+            tmdbId: 94605,
+            title: 'Arcane',
+            type: MediaType.TV,
+            year: 2021,
+            userRating: 10,
+            dateRated: null,
+          },
+        ],
+        genres: [
+          { name: 'Fantasy', count: 150, ratedCount: 60, averageRating: 8.2 },
+        ],
+      });
+
+      await service.streamReply(baseRequest(), onEvent);
+
+      expect(libraryToolsService.getTasteData).toHaveBeenCalledWith(
+        'user-1',
+        TASTE_DIGEST_LIMITS,
+      );
+      const { systemPrompt } = agentParams();
+      expect(systemPrompt).toContain("Taste data from the user's lists");
+      expect(systemPrompt).toContain(
+        'Favorite titles: Arcane (2021, tv, rated 10, tmdb 94605)',
+      );
+      expect(systemPrompt).toContain('Fantasy (150, avg 8.2)');
+    });
+
+    it('should leave out the taste data when the library has none', async () => {
+      await service.streamReply(baseRequest(), onEvent);
+
+      expect(agentParams().systemPrompt).not.toContain('Taste data');
+    });
+
+    it('should not load the taste data for the library agent', async () => {
+      route(decision({ intent: ChatIntent.LIBRARY_QUERY }));
+
+      await service.streamReply(baseRequest(), onEvent);
+
+      expect(libraryToolsService.getTasteData).not.toHaveBeenCalled();
+      expect(agentParams().systemPrompt).not.toContain('Taste data');
+    });
+
     it('should use the no-preferences context when nothing was saved', async () => {
       await service.streamReply(baseRequest(), onEvent);
 
@@ -888,6 +951,16 @@ describe('AiService', () => {
         new ServiceUnavailableException(
           TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE,
         ),
+      );
+    });
+
+    it('should map model call limit errors to the step limit message', async () => {
+      const error = Object.assign(new Error('limit'), {
+        name: 'ModelCallLimitMiddlewareError',
+      });
+
+      await expect(fail(error)).rejects.toThrow(
+        new InternalServerErrorException(TranslationKeys.ERROR_AI_STEP_LIMIT),
       );
     });
 

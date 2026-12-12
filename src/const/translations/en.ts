@@ -70,6 +70,8 @@ What would you like to watch today?`,
     'The request could not be processed due to safety restrictions. Please rephrase your message and try again.',
   [TranslationKeys.ERROR_AI_UNEXPECTED_ERROR]:
     'Unexpected error happend while getting response from AI.',
+  [TranslationKeys.ERROR_AI_STEP_LIMIT]:
+    "I couldn't finish the search this time. Please try again or make the request more specific.",
   [TranslationKeys.ERROR_CSV_NO_FILE]: 'No file provided',
   [TranslationKeys.ERROR_CSV_INVALID_EXTENSION]:
     'Invalid file extension. Expected .csv but got {extension}',

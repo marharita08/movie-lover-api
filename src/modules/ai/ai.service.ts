@@ -68,6 +68,7 @@ import {
   ROUTER_HISTORY_MESSAGES,
   SUMMARY_DEADLINE_MS,
   SUMMARY_MAX_WORDS,
+  TASTE_DIGEST_LIMITS,
   TASTE_PROFILE_DEADLINE_MS,
   TASTE_PROFILE_MAX_WORDS,
   TEXT_DEADLINE_MS,
@@ -96,17 +97,23 @@ import {
   NO_LISTS_CONTEXT,
   NO_PREFERENCES_CONTEXT,
   NO_SUMMARY_CONTEXT,
+  NO_TASTE_DIGEST_CONTEXT,
   NO_TASTE_PROFILE_CONTEXT,
   PREFERENCES_CONTEXT,
   RECOMMEND_AGENT_PROMPT,
   ROUTER_PROMPT,
   SUMMARY_CONTEXT,
   SUMMARY_PROMPT,
+  TASTE_DIGEST_CONTEXT,
   TASTE_PROFILE_CONTEXT,
   TASTE_PROFILE_PROMPT,
   TEXT_PROMPT,
 } from './prompts/conversation.prompts';
 import { createDuplicateToolCallMiddleware } from './tools/duplicate-tool-call.middleware';
+import {
+  createFinalStepMiddleware,
+  FinalStepOptions,
+} from './tools/final-step.middleware';
 import { LibraryAgentToolsService } from './tools/library-agent-tools.service';
 import { CardSource, MediaCardCollector } from './tools/media-card-collector';
 import { PreferenceAgentToolsService } from './tools/preference-agent-tools.service';
@@ -118,13 +125,20 @@ import { resolveCardLimit } from './utils/card-limit';
 import { formatAssistantMessage } from './utils/chat-history';
 import { toMediaKey } from './utils/media-key';
 import { getReplyText, getThoughtText } from './utils/message-content';
+import { formatTasteDigest } from './utils/taste-digest';
 import { fillTemplate } from './utils/template';
 import { formatWorkLog } from './utils/work-log';
 
 const ABORT_ERROR_NAMES = new Set(['AbortError', 'TimeoutError']);
 
+const MODEL_CALL_LIMIT_ERROR_NAME = 'ModelCallLimitMiddlewareError';
+
 const toError = (error: unknown): Error =>
   error instanceof Error ? error : new Error(String(error));
+
+/** Returns whether `error` was thrown by the model call limit middleware. */
+const isModelCallLimitError = (error: unknown): boolean =>
+  error instanceof Error && error.name === MODEL_CALL_LIMIT_ERROR_NAME;
 
 const CHAT_TOOL_NAMES = new Set([
   'search_title',
@@ -491,9 +505,13 @@ export class AiService {
       {
         ...context.sharedValues,
         CARD_LIMIT_RULE: rule,
+        MODEL_CALL_LIMIT: String(AGENT_MODEL_CALL_LIMIT),
         LIBRARY_TITLES_RULE: decision.includeLibraryTitles
           ? INCLUDE_LIBRARY_TITLES_RULE
           : EXCLUDE_LIBRARY_TITLES_RULE,
+        TASTE_DIGEST_CONTEXT: isLibrary
+          ? NO_TASTE_DIGEST_CONTEXT
+          : await this.buildTasteDigestContext(request.userId),
       },
     );
     const agent = this.createResearchAgent(
@@ -501,6 +519,7 @@ export class AiService {
       prompt,
       AGENT_MODEL_CALL_LIMIT,
       new Set([collector.toolName]),
+      { toolName: collector.toolName, force: !isLibrary },
     );
 
     const { trace, error } = await this.runAgent(
@@ -514,6 +533,9 @@ export class AiService {
     if (error) {
       if (cards.length === 0) {
         throw toError(error);
+      }
+      if (isModelCallLimitError(error)) {
+        return { trace, cards };
       }
       this.logger.warn(
         'Agent failed after submitting cards, continuing with them',
@@ -659,6 +681,7 @@ export class AiService {
     systemPrompt: string,
     modelCallLimit: number,
     uncachedTools: ReadonlySet<string>,
+    finalStep?: Omit<FinalStepOptions, 'step'>,
   ): ResearchAgent {
     return createAgent({
       model: this.agentModel,
@@ -669,6 +692,9 @@ export class AiService {
           runLimit: modelCallLimit,
           exitBehavior: 'error',
         }),
+        ...(finalStep
+          ? [createFinalStepMiddleware({ ...finalStep, step: modelCallLimit })]
+          : []),
         toolCallLimitMiddleware({
           runLimit: AGENT_TOOL_CALL_LIMIT,
           exitBehavior: 'continue',
@@ -860,6 +886,13 @@ export class AiService {
     const message = error instanceof Error ? error.message : '';
     const status = this.getStatusCode(error);
 
+    if (isModelCallLimitError(error)) {
+      this.logger.warn('Agent ran out of model calls without submitting cards');
+      return new InternalServerErrorException(
+        this.i18n.t(TranslationKeys.ERROR_AI_STEP_LIMIT),
+      );
+    }
+
     if (name === 'PromptBlockedError') {
       this.logger.warn('Request blocked by safety filters');
       return new BadRequestException(
@@ -953,6 +986,16 @@ export class AiService {
         : NO_TASTE_PROFILE_CONTEXT,
       PREFERENCES_CONTEXT: this.formatPreferences(preferenceRefs),
     };
+  }
+
+  private async buildTasteDigestContext(userId: string): Promise<string> {
+    const digest = formatTasteDigest(
+      await this.libraryToolsService.getTasteData(userId, TASTE_DIGEST_LIMITS),
+    );
+
+    return digest
+      ? fillTemplate(TASTE_DIGEST_CONTEXT, { TASTE_DIGEST: digest })
+      : NO_TASTE_DIGEST_CONTEXT;
   }
 
   private formatPreferences(preferenceRefs: PreferenceRefs): string {

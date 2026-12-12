@@ -101,4 +101,10 @@ export class QueryLibraryDto {
   @IsPositive()
   @Max(MAX_LIMIT)
   limit?: number = 20;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number = 0;
 }

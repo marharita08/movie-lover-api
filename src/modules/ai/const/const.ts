@@ -12,7 +12,7 @@ export const RETRYABLE_STATUSES = new Set([
 ]);
 
 export const AGENT_DEADLINE_MS = 120_000;
-export const AGENT_MODEL_CALL_LIMIT = 8;
+export const AGENT_MODEL_CALL_LIMIT = 10;
 export const CHAT_AGENT_MODEL_CALL_LIMIT = 4;
 export const AGENT_TOOL_CALL_LIMIT = 30;
 export const AGENT_RECURSION_LIMIT = 50;
@@ -61,3 +61,10 @@ export const TOOL_QUERY_MAX_LENGTH = 255;
 
 export const TASTE_PROFILE_DEADLINE_MS = 60_000;
 export const TASTE_PROFILE_MAX_WORDS = 150;
+
+export const TASTE_DIGEST_LIMITS = {
+  titles: 10,
+  genres: 6,
+  keywords: 12,
+  directors: 5,
+};
