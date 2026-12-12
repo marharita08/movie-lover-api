@@ -13,7 +13,7 @@ jest.mock('./trace-log', () => ({
 const lines = (): string[] =>
   (traceLog as jest.Mock).mock.calls.map(([, message]) => message as string);
 
-@TraceCalls({ redact: ['login'] })
+@TraceCalls({ redact: ['login'], skip: ['triple'] })
 @Controller('sample')
 class SampleController {
   private readonly factor = 2;
@@ -21,6 +21,10 @@ class SampleController {
   @Get('double')
   double(value: number): number {
     return value * this.factor;
+  }
+
+  triple(value: number): number {
+    return value * 3;
   }
 
   async load(id: string): Promise<{ id: string }> {
@@ -92,6 +96,11 @@ describe('TraceCalls', () => {
     expect(Reflect.getMetadata(METHOD_METADATA, method)).toBeDefined();
     expect(method.name).toBe('double');
     expect(method.length).toBe(1);
+  });
+
+  it('does not trace skipped methods', () => {
+    expect(new SampleController().triple(2)).toBe(6);
+    expect(traceLog).not.toHaveBeenCalled();
   });
 
   it('does not log when tracing is disabled', () => {

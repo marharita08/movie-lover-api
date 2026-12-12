@@ -11,6 +11,8 @@ type AnyMethod = (...args: unknown[]) => unknown;
 export interface TraceCallsOptions {
   /** Method names whose arguments and results are not logged, or `'all'` for every method. */
   redact?: readonly string[] | 'all';
+  /** Method names that are not traced at all. */
+  skip?: readonly string[];
 }
 
 const elapsed = (startedAt: number): string =>
@@ -143,7 +145,7 @@ export const TraceCalls =
       options.redact === 'all' || (options.redact?.includes(method) ?? false);
 
     for (const name of Object.getOwnPropertyNames(prototype)) {
-      if (name === 'constructor') {
+      if (name === 'constructor' || options.skip?.includes(name)) {
         continue;
       }
 

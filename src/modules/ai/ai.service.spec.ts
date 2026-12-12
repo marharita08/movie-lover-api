@@ -39,6 +39,8 @@ import { TranslationService } from '../translation/translation.service';
 
 import { AiService } from './ai.service';
 import {
+  AGENT_FALLBACK_THINKING_BUDGET,
+  AGENT_THINKING_BUDGET,
   ChatIntent,
   DEFAULT_CARD_LIMIT,
   GeminiModel,
@@ -279,15 +281,16 @@ describe('AiService', () => {
       model: GeminiModel.FLASH,
       apiKey: 'test-key',
       maxRetries: 0,
-      thinkingConfig: { includeThoughts: true },
+      thinkingBudget: AGENT_THINKING_BUDGET,
     });
     expect(model(ModelIndex.AGENT_FALLBACK).params).toMatchObject({
       model: GeminiModel.FLASH_LITE,
+      thinkingBudget: AGENT_FALLBACK_THINKING_BUDGET,
     });
     expect(model(ModelIndex.TEXT).params).toMatchObject({
       model: GeminiModel.FLASH_LITE,
     });
-    expect(model(ModelIndex.TEXT).params).not.toHaveProperty('thinkingConfig');
+    expect(model(ModelIndex.TEXT).params).not.toHaveProperty('thinkingBudget');
     expect(model(ModelIndex.PRECISE).params).toMatchObject({
       model: GeminiModel.FLASH_LITE,
       temperature: 0,

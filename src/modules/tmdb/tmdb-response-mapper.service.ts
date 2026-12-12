@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
 import { MediaType } from 'src/entities';
-import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import {
   CollectionDetailsResponseDto,
@@ -37,7 +36,6 @@ import {
 } from './dto';
 
 @Injectable()
-@TraceCalls()
 export class TmdbResponseMapperService {
   mapMovieDetails(
     tmdbMovieDetails: TmdbMovieDetailsResponseDto,

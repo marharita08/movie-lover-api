@@ -31,9 +31,9 @@ import { UserDto } from '../user/dto';
 
 import { REFRESH_TOKEN_COOKIE } from './const';
 import { GetUser, Public } from './decorators';
-import type { AuthUserDto } from './dto';
 import {
   AccessTokenResponseDto,
+  AuthUserDto,
   ChangePasswordDto,
   ForgotPasswordDto,
   GoogleLoginDto,

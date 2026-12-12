@@ -6,10 +6,8 @@ import { TranslationKeys } from 'src/const/translations/keys';
 import { Session } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
 import { UserService } from 'src/modules/user/user.service';
-import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 @Injectable()
-@TraceCalls({ redact: ['getOrCreate'] })
 export class SessionService {
   constructor(
     @InjectRepository(Session)

@@ -51,8 +51,10 @@ import { MAX_PREFERENCE_LENGTH } from '../user-preference/const/user-preference-
 
 import {
   AGENT_DEADLINE_MS,
+  AGENT_FALLBACK_THINKING_BUDGET,
   AGENT_MODEL_CALL_LIMIT,
   AGENT_RECURSION_LIMIT,
+  AGENT_THINKING_BUDGET,
   AGENT_TOOL_CALL_LIMIT,
   CHAT_AGENT_MODEL_CALL_LIMIT,
   ChatIntent,
@@ -191,7 +193,7 @@ interface AgentRun {
   error?: unknown;
 }
 
-@TraceCalls({ redact: ['createModel'] })
+@TraceCalls({ redact: ['createModel'], skip: ['sanitizeText'] })
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);
@@ -211,10 +213,10 @@ export class AiService {
     private readonly tmdbService: TmdbService,
   ) {
     this.agentModel = this.createModel(GeminiModel.FLASH, {
-      includeThoughts: true,
+      thinkingBudget: AGENT_THINKING_BUDGET,
     });
     this.agentFallbackModel = this.createModel(GeminiModel.FLASH_LITE, {
-      includeThoughts: true,
+      thinkingBudget: AGENT_FALLBACK_THINKING_BUDGET,
     });
     this.textModels = [
       this.createModel(GeminiModel.FLASH_LITE),
@@ -760,7 +762,7 @@ export class AiService {
 
   private createModel(
     model: GeminiModel,
-    options: { temperature?: number; includeThoughts?: boolean } = {},
+    options: { temperature?: number; thinkingBudget?: number } = {},
   ): ChatGoogle {
     return new ChatGoogle({
       model,
@@ -769,8 +771,8 @@ export class AiService {
       topP: 0.8,
       topK: 40,
       maxRetries: 0,
-      ...(options.includeThoughts
-        ? { thinkingConfig: { includeThoughts: true } }
+      ...(options.thinkingBudget !== undefined
+        ? { thinkingBudget: options.thinkingBudget }
         : {}),
     });
   }

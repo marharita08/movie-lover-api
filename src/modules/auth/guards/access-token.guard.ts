@@ -6,12 +6,9 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
-import { TraceCalls } from 'src/tracing/trace-calls.decorator';
-
 import { IS_PUBLIC_KEY } from '../decorators';
 
 @Injectable()
-@TraceCalls()
 export class AccessTokenGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
 

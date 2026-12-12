@@ -22,7 +22,7 @@ import { ACCESS_TOKEN_AUTH } from 'src/swagger/setup-swagger';
 import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 import { GetUser } from '../auth/decorators';
-import { UserDto } from '../user/dto';
+import { AuthUserDto } from '../auth/dto';
 
 import { ChatService } from './chat.service';
 import {
@@ -74,7 +74,7 @@ export class ChatController {
     },
   })
   sendMessage(
-    @GetUser() user: UserDto,
+    @GetUser() user: AuthUserDto,
     @Body() dto: SendMessageDto,
   ): Observable<ChatStreamEvent> {
     return this.chatService.processUserMessage(user, dto);

@@ -20,7 +20,7 @@ import { ApiCountsResponse } from 'src/swagger/api-counts-response.decorator';
 import { ACCESS_TOKEN_AUTH } from 'src/swagger/setup-swagger';
 import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
-import { UserDto } from '../user/dto';
+import { AuthUserDto } from '../auth/dto';
 
 import {
   AmountStatsResponseDto,
@@ -75,7 +75,7 @@ export class ListController {
       }),
     )
     file: Express.Multer.File,
-    @GetUser() user: UserDto,
+    @GetUser() user: AuthUserDto,
   ): Promise<ListResponseDto> {
     return this.listService.create(dto, file, user);
   }

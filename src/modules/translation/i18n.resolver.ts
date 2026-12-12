@@ -2,7 +2,6 @@ import { ExecutionContext, Injectable } from '@nestjs/common';
 import { I18nResolver } from 'nestjs-i18n';
 
 import { Language } from 'src/entities/user.entity';
-import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 const SUPPORTED = new Set(Object.values(Language));
 
@@ -11,7 +10,6 @@ function isSupported(lang: unknown): lang is Language {
 }
 
 @Injectable()
-@TraceCalls()
 export class UserLanguageResolver implements I18nResolver {
   resolve(context: ExecutionContext): string | undefined {
     const request = context.switchToHttp().getRequest();

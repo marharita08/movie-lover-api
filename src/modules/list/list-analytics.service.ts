@@ -45,7 +45,7 @@ const PERSON_DIMENSION_ROLES: Partial<
 };
 
 @Injectable()
-@TraceCalls()
+@TraceCalls({ skip: ['parseNullableFloat'] })
 export class ListAnalyticsService {
   constructor(
     @InjectRepository(List)

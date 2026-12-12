@@ -24,6 +24,9 @@ export enum GeminiModel {
   FLASH_LITE = 'gemini-2.5-flash-lite',
 }
 
+export const AGENT_THINKING_BUDGET = -1;
+export const AGENT_FALLBACK_THINKING_BUDGET = 1024;
+
 export enum ChatIntent {
   CHAT = 'chat',
   LIBRARY_QUERY = 'library_query',
