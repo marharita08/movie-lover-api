@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   IsEnum,
   IsInt,
+  IsISO31661Alpha2,
   IsOptional,
   IsPositive,
   IsString,
@@ -51,6 +52,10 @@ export class QueryLibraryDto {
   @IsString()
   @MaxLength(255)
   keyword?: string;
+
+  @IsOptional()
+  @IsISO31661Alpha2()
+  country?: string;
 
   @IsOptional()
   @IsString()

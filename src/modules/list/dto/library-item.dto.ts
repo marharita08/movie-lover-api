@@ -29,6 +29,7 @@ export interface TasteDataLimits {
 }
 
 export interface TasteData {
+  averageRating: number | null;
   favoriteTitles: RatedTitle[];
   genres: DimensionStat[];
   keywords: DimensionStat[];

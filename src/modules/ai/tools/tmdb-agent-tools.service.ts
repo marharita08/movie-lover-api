@@ -14,13 +14,20 @@ import {
 import { TmdbService } from '../../tmdb/tmdb.service';
 import {
   TOOL_DISCOVER_MAX_PAGE,
+  TOOL_DISCOVER_MIN_NEW_TITLES,
+  TOOL_DISCOVER_PAGES_PER_CALL,
   TOOL_LIST_RESULTS_LIMIT,
   TOOL_PERSON_CREDITS_LIMIT,
+  TOOL_POPULARITY_SORT_MIN_VOTES_LOCAL,
   TOOL_QUERY_MAX_LENGTH,
   TOOL_RATING_SORT_MIN_VOTES,
+  TOOL_RATING_SORT_MIN_VOTES_LOCAL,
+  TOOL_RATING_SORT_MIN_VOTES_LOCAL_TV,
   TOOL_SEARCH_RESULTS_LIMIT,
 } from '../const/const';
+import { toMediaKey } from '../utils/media-key';
 
+import { KnownTitlesFilter } from './known-titles-filter';
 import {
   describeMovie,
   describeTvShow,
@@ -88,8 +95,18 @@ const discoverSchema = z.object({
       DiscoverSortBy.RATING,
       DiscoverSortBy.RELEASE_DATE,
     ])
-    .optional(),
-  minVoteCount: z.number().int().min(0).optional(),
+    .optional()
+    .describe(
+      'popularity (default) suits themed, mood or holiday requests; rating keeps only highly rated titles with many votes, use it when the user asks for the best or top rated',
+    ),
+  minVoteCount: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe(
+      `Defaults to ${TOOL_RATING_SORT_MIN_VOTES} for rating sort, or ${TOOL_RATING_SORT_MIN_VOTES_LOCAL} for movies and ${TOOL_RATING_SORT_MIN_VOTES_LOCAL_TV} for TV shows when originCountry or originalLanguage is set; ${TOOL_POPULARITY_SORT_MIN_VOTES_LOCAL} for popularity sort with originCountry or originalLanguage`,
+    ),
   includeUnreleased: z
     .boolean()
     .optional()
@@ -102,11 +119,20 @@ const discoverSchema = z.object({
 export class TmdbAgentToolsService {
   constructor(private readonly tmdbService: TmdbService) {}
 
-  createTools(tracker: SeenMediaTracker) {
-    const track = (items: MediaSummary[]) => {
+  /** Creates the TMDB tools; with `knownTitles`, their results mark or hide titles the user already has. */
+  createTools(tracker: SeenMediaTracker, knownTitles?: KnownTitlesFilter) {
+    const track = <T extends { type: MediaType; tmdbId: number }>(
+      items: T[],
+    ): T[] => {
       items.forEach((item) => tracker.add(item.type, item.tmdbId));
       return items;
     };
+    const mark = async <T extends { type: MediaType; tmdbId: number }>(
+      items: T[],
+    ) => track(knownTitles ? await knownTitles.mark(items) : items);
+    const hide = async <T extends { type: MediaType; tmdbId: number }>(
+      items: T[],
+    ) => track(knownTitles ? await knownTitles.hide(items) : items);
 
     const searchTitle = tool(
       ({ query, type, year }) =>
@@ -120,7 +146,7 @@ export class TmdbAgentToolsService {
               : this.tmdbService.searchTVShows({ query, year }),
           ]);
 
-          return track([
+          return mark([
             ...(movies?.results ?? [])
               .slice(0, TOOL_SEARCH_RESULTS_LIMIT)
               .map(summarizeMovie),
@@ -132,7 +158,7 @@ export class TmdbAgentToolsService {
       {
         name: 'search_title',
         description:
-          'Searches TMDB movies and/or TV shows by title. Use it to get the TMDB id of a title mentioned by the user.',
+          "Searches TMDB movies and/or TV shows by title. Use it to get the TMDB id of a title mentioned by the user. inLibrary: true marks titles from the user's lists.",
         schema: z.object({
           query: querySchema,
           type: mediaTypeSchema
@@ -149,7 +175,7 @@ export class TmdbAgentToolsService {
           if (type === MediaType.MOVIE) {
             const movies =
               await this.tmdbService.getMovieRecommendations(tmdbId);
-            return track(
+            return hide(
               movies.results
                 .slice(0, TOOL_LIST_RESULTS_LIMIT)
                 .map(summarizeMovie),
@@ -158,7 +184,7 @@ export class TmdbAgentToolsService {
 
           const tvShows =
             await this.tmdbService.getTVShowRecommendations(tmdbId);
-          return track(
+          return hide(
             tvShows.results
               .slice(0, TOOL_LIST_RESULTS_LIMIT)
               .map(summarizeTvShow),
@@ -167,7 +193,7 @@ export class TmdbAgentToolsService {
       {
         name: 'get_similar',
         description:
-          'Returns TMDB recommendations for a title: titles that audiences of that title also liked.',
+          'Returns TMDB recommendations for a title: titles that audiences of that title also liked. Leaves out titles that cannot be recommended because the user already has them.',
         schema: z.object({ type: mediaTypeSchema, tmdbId: tmdbIdSchema }),
       },
     );
@@ -217,17 +243,14 @@ export class TmdbAgentToolsService {
             ...(role === CreditRole.CAST ? [] : credits.crew),
           ];
 
-          return this.mergeCredits(selected)
-            .slice(0, TOOL_PERSON_CREDITS_LIMIT)
-            .map((credit) => {
-              tracker.add(credit.type, credit.tmdbId);
-              return credit;
-            });
+          return mark(
+            this.mergeCredits(selected).slice(0, TOOL_PERSON_CREDITS_LIMIT),
+          );
         }),
       {
         name: 'person_credits',
         description:
-          'Returns the movies and TV shows a person worked on, most voted first, with their character or job.',
+          "Returns the movies and TV shows a person worked on, most voted first, with their character or job. inLibrary: true marks titles from the user's lists.",
         schema: z.object({
           personId: tmdbIdSchema,
           role: z
@@ -274,20 +297,12 @@ export class TmdbAgentToolsService {
             return filters;
           }
 
-          if (input.type === MediaType.MOVIE) {
-            const movies =
-              await this.tmdbService.discoverMoviesByFilters(filters);
-            return track(movies.results.map(summarizeMovie));
-          }
-
-          const tvShows =
-            await this.tmdbService.discoverTVShowsByFilters(filters);
-          return track(tvShows.results.map(summarizeTvShow));
+          return this.discoverNewTitles(input.type, filters, hide);
         }),
       {
         name: 'discover',
         description:
-          'Finds movies or TV shows by filters: genres, keywords, people (movies only), companies, origin country, original language, years, sorting and minimum vote count. Excludes unreleased titles unless includeUnreleased is true.',
+          'Finds movies or TV shows by filters: genres, keywords, people (movies only), companies, origin country, original language, years, sorting and minimum vote count. Excludes unreleased titles unless includeUnreleased is true. Returns results without titles that cannot be recommended because the user already has them, hiddenCount (how many were left out) and nextPage (null when there are no more pages).',
         schema: discoverSchema,
       },
     );
@@ -306,13 +321,13 @@ export class TmdbAgentToolsService {
             id: collection.id,
             name: collection.name,
             overview: collection.overview,
-            parts: track(parts),
+            parts: await mark(parts),
           };
         }),
       {
         name: 'get_collection',
         description:
-          'Returns a movie collection (franchise) with all its movies in release order. Collection ids come from get_details.',
+          "Returns a movie collection (franchise) with all its movies in release order. Collection ids come from get_details. inLibrary: true marks titles from the user's lists.",
         schema: z.object({ collectionId: tmdbIdSchema }),
       },
     );
@@ -361,6 +376,88 @@ export class TmdbAgentToolsService {
     return [...merged.values()].sort((a, b) => b.voteCount - a.voteCount);
   }
 
+  /** Reads discover pages until enough titles remain after `hide` or the page limits are reached. */
+  private async discoverNewTitles(
+    type: MediaType,
+    filters: DiscoverFiltersDto,
+    hide: (items: MediaSummary[]) => Promise<MediaSummary[]>,
+  ) {
+    const firstPage = filters.page ?? 1;
+    const seen = new Set<string>();
+    const results: MediaSummary[] = [];
+    let hiddenCount = 0;
+    let nextPage: number | null = firstPage;
+
+    while (
+      nextPage !== null &&
+      nextPage < firstPage + TOOL_DISCOVER_PAGES_PER_CALL &&
+      results.length < TOOL_DISCOVER_MIN_NEW_TITLES
+    ) {
+      const page: number = nextPage;
+      const { items, totalPages } = await this.fetchDiscoverPage(type, {
+        ...filters,
+        page,
+      });
+      const unique = items.filter((item) => {
+        const key = toMediaKey(item.type, item.tmdbId);
+        return !seen.has(key) && seen.add(key);
+      });
+      const visible = await hide(unique);
+
+      results.push(...visible);
+      hiddenCount += unique.length - visible.length;
+      nextPage =
+        page < Math.min(totalPages, TOOL_DISCOVER_MAX_PAGE) ? page + 1 : null;
+    }
+
+    return { results, hiddenCount, nextPage };
+  }
+
+  private async fetchDiscoverPage(
+    type: MediaType,
+    filters: DiscoverFiltersDto,
+  ): Promise<{ items: MediaSummary[]; totalPages: number }> {
+    if (type === MediaType.MOVIE) {
+      const movies = await this.tmdbService.discoverMoviesByFilters(filters);
+      return {
+        items: movies.results.map(summarizeMovie),
+        totalPages: movies.totalPages,
+      };
+    }
+
+    const tvShows = await this.tmdbService.discoverTVShowsByFilters(filters);
+    return {
+      items: tvShows.results.map(summarizeTvShow),
+      totalPages: tvShows.totalPages,
+    };
+  }
+
+  /** Returns the default vote minimum based on the sort, the media type and local filters, or undefined when there is none. */
+  private getDefaultMinVoteCount(
+    input: z.infer<typeof discoverSchema>,
+  ): number | undefined {
+    const { sortBy = DiscoverSortBy.POPULARITY } = input;
+    const isLocal = !!input.originCountry || !!input.originalLanguage;
+
+    if (sortBy === DiscoverSortBy.POPULARITY) {
+      return isLocal && !input.includeUnreleased
+        ? TOOL_POPULARITY_SORT_MIN_VOTES_LOCAL
+        : undefined;
+    }
+
+    if (sortBy !== DiscoverSortBy.RATING) {
+      return undefined;
+    }
+
+    if (!isLocal) {
+      return TOOL_RATING_SORT_MIN_VOTES;
+    }
+
+    return input.type === MediaType.TV
+      ? TOOL_RATING_SORT_MIN_VOTES_LOCAL_TV
+      : TOOL_RATING_SORT_MIN_VOTES_LOCAL;
+  }
+
   private async buildDiscoverFilters(
     input: z.infer<typeof discoverSchema>,
   ): Promise<DiscoverFiltersDto | { error: string }> {
@@ -407,11 +504,7 @@ export class TmdbAgentToolsService {
       releaseDateFrom: input.yearFrom ? `${input.yearFrom}-01-01` : undefined,
       releaseDateTo,
       sortBy: input.sortBy,
-      minVoteCount:
-        input.minVoteCount ??
-        (input.sortBy === DiscoverSortBy.RATING
-          ? TOOL_RATING_SORT_MIN_VOTES
-          : undefined),
+      minVoteCount: input.minVoteCount ?? this.getDefaultMinVoteCount(input),
       page: input.page,
     };
   }

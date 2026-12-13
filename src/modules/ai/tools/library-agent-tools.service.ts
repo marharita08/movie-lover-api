@@ -72,6 +72,11 @@ export class LibraryAgentToolsService {
             .describe(
               'Words of a TMDB keyword, case-insensitive: "mcu" for Marvel Cinematic Universe titles only, "time travel".',
             ),
+          country: z
+            .string()
+            .length(2)
+            .optional()
+            .describe('ISO 3166-1 production country code, e.g. "UA"'),
           collection: textFilterSchema
             .optional()
             .describe('Part of a collection name, e.g. "Avengers"'),

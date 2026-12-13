@@ -46,7 +46,8 @@ import {
   DEFAULT_CARD_LIMIT,
   GeminiModel,
   MAX_CARD_LIMIT,
-  TASTE_DIGEST_LIMITS,
+  TASTE_DATA_LIMITS,
+  THEME_MIN_TITLES,
 } from './const/const';
 import { AiStreamEventType } from './dto/ai-stream-event.dto';
 import { ConversationRequestDto } from './dto/conversation-request.dto';
@@ -55,6 +56,7 @@ import { LibraryAgentToolsService } from './tools/library-agent-tools.service';
 import { PreferenceAgentToolsService } from './tools/preference-agent-tools.service';
 import { PreferenceRefs } from './tools/preference-refs';
 import { SeenMediaTracker } from './tools/seen-media-tracker';
+import { ThemeCandidatesService } from './tools/theme-candidates.service';
 import { TmdbAgentToolsService } from './tools/tmdb-agent-tools.service';
 
 jest.mock('@langchain/google', () => ({
@@ -113,10 +115,12 @@ const decision = (
   includeLibraryTitles: false,
   requestedCount: null,
   wantsAll: false,
+  theme: null,
   ...overrides,
 });
 
 const EMPTY_TASTE_DATA: TasteData = {
+  averageRating: null,
   favoriteTitles: [],
   genres: [],
   keywords: [],
@@ -132,9 +136,11 @@ describe('AiService', () => {
   let libraryToolsService: {
     checkInLibrary: jest.Mock;
     getTasteData: jest.Mock;
+    getThemeTitles: jest.Mock;
   };
   let tmdbService: { movieDetails: jest.Mock; getTVShowDetails: jest.Mock };
   let preferenceTools: { createTools: jest.Mock };
+  let themeCandidates: { findCandidates: jest.Mock };
 
   const model = (index: ModelIndex) =>
     (ChatGoogle as unknown as jest.Mock).mock.results[index].value as FakeModel;
@@ -173,8 +179,17 @@ describe('AiService', () => {
     ...overrides,
   });
 
+  const routerOutput = ({ theme, ...value }: RouterDecisionDto) => ({
+    ...value,
+    theme: {
+      keywords: theme?.keywords ?? [],
+      genres: theme?.genres ?? [],
+      country: theme?.country ?? '',
+    },
+  });
+
   const route = (value: RouterDecisionDto) =>
-    routerInvoke.mockResolvedValue(value);
+    routerInvoke.mockResolvedValue(routerOutput(value));
 
   const streamText = (...chunks: string[]) =>
     model(ModelIndex.TEXT).stream.mockResolvedValue(
@@ -223,6 +238,7 @@ describe('AiService', () => {
     libraryToolsService = {
       checkInLibrary: jest.fn().mockResolvedValue([]),
       getTasteData: jest.fn().mockResolvedValue(EMPTY_TASTE_DATA),
+      getThemeTitles: jest.fn().mockResolvedValue([]),
     };
     tmdbService = {
       movieDetails: jest.fn().mockResolvedValue({
@@ -237,6 +253,7 @@ describe('AiService', () => {
       }),
     };
 
+    themeCandidates = { findCandidates: jest.fn().mockResolvedValue([]) };
     preferenceTools = {
       createTools: jest.fn(() => [
         toolNamed('remember_preference'),
@@ -248,6 +265,7 @@ describe('AiService', () => {
       providers: [
         AiService,
         { provide: PreferenceAgentToolsService, useValue: preferenceTools },
+        { provide: ThemeCandidatesService, useValue: themeCandidates },
         { provide: geminiConfig.KEY, useValue: { apiKey: 'test-key' } },
         {
           provide: TranslationService,
@@ -377,7 +395,7 @@ describe('AiService', () => {
       );
       const fallbackInvoke = jest
         .fn()
-        .mockResolvedValue(decision({ intent: ChatIntent.CHAT }));
+        .mockResolvedValue(routerOutput(decision({ intent: ChatIntent.CHAT })));
       model(ModelIndex.PRECISE_FALLBACK).withStructuredOutput.mockReturnValue({
         invoke: fallbackInvoke,
       });
@@ -473,9 +491,8 @@ describe('AiService', () => {
       await service.streamReply(baseRequest(), onEvent);
 
       const prompt = textPrompt();
-      expect(prompt).toContain(
-        '- Матриця (movie, TMDB id 603) — new for the user — Classic',
-      );
+      expect(prompt).toContain('- Матриця — new for the user — Classic');
+      expect(prompt).not.toContain('TMDB id');
       expect(prompt).toContain('Reasoning: Looking for classics');
       expect(prompt).toContain('Called submit_recommendations(');
       expect(prompt).toContain('Result of submit_recommendations:');
@@ -723,6 +740,7 @@ describe('AiService', () => {
     it('should include the taste data from the library in the recommend prompt', async () => {
       libraryToolsService.getTasteData.mockResolvedValue({
         ...EMPTY_TASTE_DATA,
+        averageRating: 7.84,
         favoriteTitles: [
           {
             tmdbId: 94605,
@@ -742,13 +760,14 @@ describe('AiService', () => {
 
       expect(libraryToolsService.getTasteData).toHaveBeenCalledWith(
         'user-1',
-        TASTE_DIGEST_LIMITS,
+        TASTE_DATA_LIMITS,
       );
       const { systemPrompt } = agentParams();
       expect(systemPrompt).toContain("Taste data from the user's lists");
       expect(systemPrompt).toContain(
         'Favorite titles: Arcane (2021, tv, rated 10, tmdb 94605)',
       );
+      expect(systemPrompt).toContain("User's average rating: 7.84");
       expect(systemPrompt).toContain('Fantasy (150, avg 8.2)');
     });
 
@@ -756,6 +775,105 @@ describe('AiService', () => {
       await service.streamReply(baseRequest(), onEvent);
 
       expect(agentParams().systemPrompt).not.toContain('Taste data');
+    });
+
+    describe('themed requests', () => {
+      const theme = { keywords: ['christmas'], genres: [], country: null };
+      const themeTitles = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          tmdbId: index + 1,
+          title: `Christmas ${index}`,
+          type: MediaType.MOVIE,
+          year: 2020,
+          genres: ['Comedy'],
+          keywords: ['christmas'],
+          userRating: null,
+        }));
+      const request = () =>
+        baseRequest({
+          tasteProfile: {
+            text: 'Loves fantasy',
+            generatedAt: new Date(),
+          } as ConversationRequestDto['tasteProfile'],
+        });
+
+      beforeEach(() => {
+        route(decision({ theme }));
+        libraryToolsService.getTasteData.mockResolvedValue({
+          ...EMPTY_TASTE_DATA,
+          averageRating: 7,
+        });
+      });
+
+      it('should use only the theme data when the user has enough titles', async () => {
+        libraryToolsService.getThemeTitles.mockResolvedValue(
+          themeTitles(THEME_MIN_TITLES),
+        );
+
+        await service.streamReply(request(), onEvent);
+
+        const { systemPrompt } = agentParams();
+        expect(libraryToolsService.getThemeTitles).toHaveBeenCalledWith(
+          'user-1',
+          theme,
+        );
+        expect(systemPrompt).toContain('Theme: christmas. 5 titles');
+        expect(systemPrompt).toContain('the request and its theme');
+        expect(systemPrompt).not.toContain('Loves fantasy');
+        expect(systemPrompt).not.toMatch(/\{\{\w+\}\}/);
+        expect(textPrompt()).not.toContain('Loves fantasy');
+        expect(libraryToolsService.getTasteData).not.toHaveBeenCalled();
+      });
+
+      it('should list theme candidates and accept them as cards', async () => {
+        themeCandidates.findCandidates.mockResolvedValue([
+          {
+            tmdbId: 603,
+            type: MediaType.MOVIE,
+            title: 'Elf',
+            releaseDate: '2003-10-09',
+            rating: 6.7,
+            genres: ['Comedy'],
+            similarTo: ['The Christmas Chronicles (rated 7)'],
+          },
+        ]);
+        agentRun(async () => {
+          await agentTool('submit_recommendations').invoke({
+            items: [{ tmdbId: 603, type: MediaType.MOVIE, reason: 'Fits' }],
+          });
+          return [new AIMessage('Done')];
+        });
+
+        const reply = await service.streamReply(request(), onEvent);
+
+        expect(agentParams().systemPrompt).toContain(
+          'Elf (movie, tmdb 603, 2003, rating 6.7; Comedy) - similar to The Christmas Chronicles (rated 7)',
+        );
+        expect(reply.mediaItems).toHaveLength(1);
+      });
+
+      it('should add the general taste when the user has few titles', async () => {
+        libraryToolsService.getThemeTitles.mockResolvedValue(
+          themeTitles(THEME_MIN_TITLES - 1),
+        );
+
+        await service.streamReply(request(), onEvent);
+
+        const { systemPrompt } = agentParams();
+        expect(systemPrompt).toContain('Theme: christmas. 4 titles');
+        expect(systemPrompt).toContain('Loves fantasy');
+        expect(textPrompt()).toContain('Loves fantasy');
+        expect(libraryToolsService.getTasteData).toHaveBeenCalled();
+      });
+
+      it('should use the general search rules without a theme', async () => {
+        route(decision());
+
+        await service.streamReply(request(), onEvent);
+
+        expect(libraryToolsService.getThemeTitles).not.toHaveBeenCalled();
+        expect(agentParams().systemPrompt).toContain('Pick taste anchors');
+      });
     });
 
     it('should not load the taste data for the library agent', async () => {

@@ -68,10 +68,11 @@ import {
   ROUTER_HISTORY_MESSAGES,
   SUMMARY_DEADLINE_MS,
   SUMMARY_MAX_WORDS,
-  TASTE_DIGEST_LIMITS,
+  TASTE_DATA_LIMITS,
   TASTE_PROFILE_DEADLINE_MS,
   TASTE_PROFILE_MAX_WORDS,
   TEXT_DEADLINE_MS,
+  THEME_MIN_TITLES,
 } from './const/const';
 import {
   AiReplyDto,
@@ -107,18 +108,24 @@ import {
   TASTE_DIGEST_CONTEXT,
   TASTE_PROFILE_CONTEXT,
   TASTE_PROFILE_PROMPT,
+  TASTE_SEARCH_RULES,
   TEXT_PROMPT,
+  THEME_CANDIDATES_CONTEXT,
+  THEME_DIGEST_CONTEXT,
+  THEME_SEARCH_RULES,
 } from './prompts/conversation.prompts';
 import { createDuplicateToolCallMiddleware } from './tools/duplicate-tool-call.middleware';
 import {
   createFinalStepMiddleware,
   FinalStepOptions,
 } from './tools/final-step.middleware';
+import { KnownTitlesFilter } from './tools/known-titles-filter';
 import { LibraryAgentToolsService } from './tools/library-agent-tools.service';
 import { CardSource, MediaCardCollector } from './tools/media-card-collector';
 import { PreferenceAgentToolsService } from './tools/preference-agent-tools.service';
 import { PreferenceRefs } from './tools/preference-refs';
 import { SeenMediaTracker } from './tools/seen-media-tracker';
+import { ThemeCandidatesService } from './tools/theme-candidates.service';
 import { TmdbAgentToolsService } from './tools/tmdb-agent-tools.service';
 import { TraceCallbackHandler } from './tracing/trace-callback.handler';
 import { resolveCardLimit } from './utils/card-limit';
@@ -127,6 +134,9 @@ import { toMediaKey } from './utils/media-key';
 import { getReplyText, getThoughtText } from './utils/message-content';
 import { formatTasteDigest } from './utils/taste-digest';
 import { fillTemplate } from './utils/template';
+import { normalizeTheme } from './utils/theme';
+import { formatThemeCandidates } from './utils/theme-candidates';
+import { formatThemeDigest } from './utils/theme-digest';
 import { formatWorkLog } from './utils/work-log';
 
 const ABORT_ERROR_NAMES = new Set(['AbortError', 'TimeoutError']);
@@ -147,11 +157,14 @@ const CHAT_TOOL_NAMES = new Set([
   'person_credits',
 ]);
 
+const CHECK_IN_LIBRARY_TOOL = 'check_in_library';
+
 const DEFAULT_DECISION: RouterDecisionDto = {
   intent: ChatIntent.RECOMMEND,
   includeLibraryTitles: false,
   requestedCount: null,
   wantsAll: false,
+  theme: null,
 };
 
 enum GraphNode {
@@ -187,6 +200,7 @@ const ConversationState = Annotation.Root({
   mediaItems: Annotation<MediaItemRecommendation[]>(),
   text: Annotation<string>(),
   isError: Annotation<boolean>(),
+  usesThemeOnly: Annotation<boolean>(),
 });
 
 type ConversationStateType = typeof ConversationState.State;
@@ -200,6 +214,11 @@ interface TurnContext {
   sharedValues: Record<string, string>;
   tracker: SeenMediaTracker;
   preferenceRefs: PreferenceRefs;
+}
+
+interface RecommendContext {
+  values: Record<string, string>;
+  usesThemeOnly: boolean;
 }
 
 interface AgentRun {
@@ -223,6 +242,7 @@ export class AiService {
     private readonly tmdbAgentTools: TmdbAgentToolsService,
     private readonly libraryAgentTools: LibraryAgentToolsService,
     private readonly preferenceAgentTools: PreferenceAgentToolsService,
+    private readonly themeCandidates: ThemeCandidatesService,
     private readonly libraryToolsService: LibraryToolsService,
     private readonly tmdbService: TmdbService,
   ) {
@@ -334,7 +354,14 @@ export class AiService {
   ): Promise<ConversationStateType> {
     const graph = this.buildGraph(context);
     const stream = await graph.stream(
-      { trace: [], cards: [], mediaItems: [], text: '', isError: false },
+      {
+        trace: [],
+        cards: [],
+        mediaItems: [],
+        text: '',
+        isError: false,
+        usesThemeOnly: false,
+      },
       { streamMode: ['custom', 'values'], ...traceConfig() },
     );
 
@@ -433,7 +460,8 @@ export class AiService {
               metadata: { prompt: 'ROUTER_PROMPT' },
             }),
       );
-      return { decision: routerDecisionSchema.parse(decision) };
+      const parsed = routerDecisionSchema.parse(decision);
+      return { decision: { ...parsed, theme: normalizeTheme(parsed.theme) } };
     } catch (error) {
       this.logger.warn('Router failed, falling back to recommendations', error);
       return { decision: DEFAULT_DECISION };
@@ -482,21 +510,38 @@ export class AiService {
   ): Promise<ConversationStateUpdate> {
     const { request, tracker } = context;
     const { limit, rule } = resolveCardLimit(decision, source);
+    const knownTitles = {
+      includeLibraryTitles: decision.includeLibraryTitles,
+      previouslyRecommended: request.previouslyRecommended,
+    };
+    const findLibraryKeys = (tmdbIds: number[]) =>
+      this.findLibraryKeys(request.userId, tmdbIds);
+    const knownTitlesFilter = new KnownTitlesFilter(
+      knownTitles,
+      findLibraryKeys,
+    );
     const collector = new MediaCardCollector(
       tracker,
-      {
-        source,
-        limit,
-        includeLibraryTitles: decision.includeLibraryTitles,
-        previouslyRecommended: request.previouslyRecommended,
-      },
-      (tmdbIds) => this.findLibraryKeys(request.userId, tmdbIds),
+      { source, limit, ...knownTitles },
+      findLibraryKeys,
     );
 
     const isLibrary = source === CardSource.LIBRARY;
+    const libraryTools = this.libraryAgentTools.createTools(
+      request.userId,
+      tracker,
+    );
+    const researchTools: ClientTool[] = isLibrary
+      ? libraryTools
+      : [
+          ...libraryTools.filter((tool) => tool.name !== CHECK_IN_LIBRARY_TOOL),
+          ...this.tmdbAgentTools.createTools(tracker, knownTitlesFilter),
+        ];
+    const { values, usesThemeOnly }: RecommendContext = isLibrary
+      ? { values: {}, usesThemeOnly: false }
+      : await this.buildRecommendContext(context, decision, knownTitlesFilter);
     const tools: ClientTool[] = [
-      ...this.libraryAgentTools.createTools(request.userId, tracker),
-      ...(isLibrary ? [] : this.tmdbAgentTools.createTools(tracker)),
+      ...researchTools,
       ...this.createPreferenceTools(context),
       collector.createTool(),
     ];
@@ -509,9 +554,7 @@ export class AiService {
         LIBRARY_TITLES_RULE: decision.includeLibraryTitles
           ? INCLUDE_LIBRARY_TITLES_RULE
           : EXCLUDE_LIBRARY_TITLES_RULE,
-        TASTE_DIGEST_CONTEXT: isLibrary
-          ? NO_TASTE_DIGEST_CONTEXT
-          : await this.buildTasteDigestContext(request.userId),
+        ...values,
       },
     );
     const agent = this.createResearchAgent(
@@ -535,7 +578,7 @@ export class AiService {
         throw toError(error);
       }
       if (isModelCallLimitError(error)) {
-        return { trace, cards };
+        return { trace, cards, usesThemeOnly };
       }
       this.logger.warn(
         'Agent failed after submitting cards, continuing with them',
@@ -543,7 +586,7 @@ export class AiService {
       );
     }
 
-    return { trace, cards };
+    return { trace, cards, usesThemeOnly };
   }
 
   private async resolveMediaNode(
@@ -590,6 +633,9 @@ export class AiService {
   ): Promise<ConversationStateUpdate> {
     const prompt = fillTemplate(TEXT_PROMPT, {
       ...context.sharedValues,
+      ...(state.usesThemeOnly
+        ? { TASTE_PROFILE_CONTEXT: NO_TASTE_PROFILE_CONTEXT }
+        : {}),
       CARDS: this.formatCards(state.mediaItems),
       WORK_LOG: formatWorkLog(state.trace) || EMPTY_WORK_LOG,
     });
@@ -854,7 +900,7 @@ export class AiService {
     return items
       .map((item) =>
         [
-          `- ${item.title} (${item.type}, TMDB id ${item.id})`,
+          `- ${item.title}`,
           item.inLibrary ? "already in the user's lists" : 'new for the user',
           item.reason,
         ]
@@ -988,9 +1034,69 @@ export class AiService {
     };
   }
 
+  /** Builds the taste values of the recommend prompt: theme data alone when the user has enough titles on the theme, otherwise with the general taste data. */
+  private async buildRecommendContext(
+    { request: { userId }, tracker }: TurnContext,
+    { theme }: RouterDecisionDto,
+    knownTitles: KnownTitlesFilter,
+  ): Promise<RecommendContext> {
+    if (!theme) {
+      return {
+        values: {
+          SEARCH_RULES: TASTE_SEARCH_RULES,
+          TASTE_DIGEST_CONTEXT: await this.buildTasteDigestContext(userId),
+        },
+        usesThemeOnly: false,
+      };
+    }
+
+    const titles = await this.libraryToolsService.getThemeTitles(userId, theme);
+    const candidates = await this.themeCandidates.findCandidates(
+      theme,
+      titles,
+      knownTitles,
+    );
+    candidates.forEach(({ type, tmdbId }) => tracker.add(type, tmdbId));
+
+    const digest = formatThemeDigest(theme, titles);
+    const themeContext = [
+      digest && fillTemplate(THEME_DIGEST_CONTEXT, { THEME_DIGEST: digest }),
+      candidates.length > 0 &&
+        fillTemplate(THEME_CANDIDATES_CONTEXT, {
+          THEME_CANDIDATES: formatThemeCandidates(candidates),
+        }),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    if (titles.length >= THEME_MIN_TITLES) {
+      return {
+        values: {
+          SEARCH_RULES: THEME_SEARCH_RULES,
+          TASTE_DIGEST_CONTEXT: themeContext,
+          TASTE_PROFILE_CONTEXT: NO_TASTE_PROFILE_CONTEXT,
+        },
+        usesThemeOnly: true,
+      };
+    }
+
+    return {
+      values: {
+        SEARCH_RULES: THEME_SEARCH_RULES,
+        TASTE_DIGEST_CONTEXT: [
+          themeContext,
+          await this.buildTasteDigestContext(userId),
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      },
+      usesThemeOnly: false,
+    };
+  }
+
   private async buildTasteDigestContext(userId: string): Promise<string> {
     const digest = formatTasteDigest(
-      await this.libraryToolsService.getTasteData(userId, TASTE_DIGEST_LIMITS),
+      await this.libraryToolsService.getTasteData(userId, TASTE_DATA_LIMITS),
     );
 
     return digest

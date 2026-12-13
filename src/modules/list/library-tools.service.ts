@@ -12,12 +12,14 @@ import {
   LibraryQueryResult,
   LibrarySortField,
   LibraryStatsDimension,
+  LibraryTheme,
   QueryLibraryDto,
   RatedTitlesOrder,
   RatingTrends,
   SortOrder,
   TasteData,
   TasteDataLimits,
+  ThemeTitle,
 } from './dto';
 import { ListAnalyticsService } from './list-analytics.service';
 import {
@@ -131,26 +133,71 @@ export class LibraryToolsService {
     const scope = { userId };
     const analytics = this.listAnalyticsService;
 
-    const [favoriteTitles, genres, keywords, directors] = await Promise.all([
-      analytics.getRatedTitles(scope, RatedTitlesOrder.TOP, limits.titles),
-      analytics.getDimensionStats(
-        scope,
-        LibraryStatsDimension.GENRE,
-        limits.genres,
-      ),
-      analytics.getDimensionStats(
-        scope,
-        LibraryStatsDimension.KEYWORD,
-        limits.keywords,
-      ),
-      analytics.getDimensionStats(
-        scope,
-        LibraryStatsDimension.DIRECTOR,
-        limits.directors,
-      ),
-    ]);
+    const [summary, favoriteTitles, genres, keywords, directors] =
+      await Promise.all([
+        analytics.getRatingSummary(scope),
+        analytics.getRatedTitles(scope, RatedTitlesOrder.TOP, limits.titles),
+        analytics.getDimensionStats(
+          scope,
+          LibraryStatsDimension.GENRE,
+          limits.genres,
+        ),
+        analytics.getDimensionStats(
+          scope,
+          LibraryStatsDimension.KEYWORD,
+          limits.keywords,
+        ),
+        analytics.getDimensionStats(
+          scope,
+          LibraryStatsDimension.DIRECTOR,
+          limits.directors,
+        ),
+      ]);
 
-    return { favoriteTitles, genres, keywords, directors };
+    return {
+      averageRating: summary.averageRating,
+      favoriteTitles,
+      genres,
+      keywords,
+      directors,
+    };
+  }
+
+  /** Returns all titles from the user's lists that match any theme keyword, every theme genre and the theme country. */
+  async getThemeTitles(
+    userId: string,
+    theme: LibraryTheme,
+  ): Promise<ThemeTitle[]> {
+    const qb = this.listAnalyticsService
+      .createLibraryQuery({ userId })
+      .select('media.tmdbId', 'tmdbId')
+      .addSelect('media.title', 'title')
+      .addSelect('media.type', 'type')
+      .addSelect('media.year', 'year')
+      .addSelect('media.genres', 'genres')
+      .addSelect('media.keywords', 'keywords')
+      .addSelect('li."userRating"', 'userRating')
+      .orderBy('media.title', 'ASC');
+
+    if (theme.keywords.length > 0) {
+      qb.andWhere(
+        'EXISTS (SELECT 1 FROM unnest(media.keywords) AS value WHERE value ~* ANY(:themeKeywords))',
+        { themeKeywords: theme.keywords.map(toWordMatchPattern) },
+      );
+    }
+
+    theme.genres.forEach((genre, index) => {
+      const parameter = `themeGenre${index}`;
+      qb.andWhere(this.arrayContainsCondition('media.genres', parameter), {
+        [parameter]: genre,
+      });
+    });
+
+    if (theme.country) {
+      this.applyCountryFilter(qb, theme.country);
+    }
+
+    return qb.getRawMany<ThemeTitle>();
   }
 
   async getRatingTrends(userId: string): Promise<RatingTrends> {
@@ -263,6 +310,10 @@ export class LibraryToolsService {
       });
     }
 
+    if (filters.country) {
+      this.applyCountryFilter(qb, filters.country);
+    }
+
     if (filters.person) {
       qb.andWhere(
         `EXISTS (
@@ -304,6 +355,15 @@ export class LibraryToolsService {
     if (filters.type) {
       qb.andWhere('media.type = :type', { type: filters.type });
     }
+  }
+
+  private applyCountryFilter(
+    qb: SelectQueryBuilder<ObjectLiteral>,
+    country: string,
+  ) {
+    qb.andWhere(this.arrayContainsCondition('media.countries', 'country'), {
+      country,
+    });
   }
 
   private arrayContainsCondition(column: string, parameter: string): string {

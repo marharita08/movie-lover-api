@@ -69,6 +69,15 @@ describe('LibraryToolsService', () => {
       );
     });
 
+    it('should filter by production country', async () => {
+      await service.queryLibrary('user-1', { country: 'UA' });
+
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('unnest(media.countries)'),
+        { country: 'UA' },
+      );
+    });
+
     it('should return the next offset when more titles match', async () => {
       qb.getRawMany.mockResolvedValue([row(1, 3), row(2, 3)]);
 
@@ -90,6 +99,33 @@ describe('LibraryToolsService', () => {
       expect(qb.offset).toHaveBeenCalledWith(2);
       expect(result.results.map((item) => item.tmdbId)).toEqual([3]);
       expect(result.nextOffset).toBeNull();
+    });
+  });
+
+  describe('getThemeTitles', () => {
+    it('should match any keyword, every genre and the country', async () => {
+      await service.getThemeTitles('user-1', {
+        keywords: ['christmas', 'santa claus'],
+        genres: ['Comedy', 'Romance'],
+        country: 'US',
+      });
+
+      expect(qb.andWhere.mock.calls.map((call: unknown[]) => call[1])).toEqual([
+        { themeKeywords: ['\\mchristmas\\M', '\\msanta claus\\M'] },
+        { themeGenre0: 'Comedy' },
+        { themeGenre1: 'Romance' },
+        { country: 'US' },
+      ]);
+    });
+
+    it('should apply only the filters the theme has', async () => {
+      await service.getThemeTitles('user-1', {
+        keywords: [],
+        genres: [],
+        country: 'UA',
+      });
+
+      expect(qb.andWhere).toHaveBeenCalledTimes(1);
     });
   });
 });

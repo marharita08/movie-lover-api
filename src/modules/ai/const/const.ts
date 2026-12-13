@@ -57,14 +57,45 @@ export const TOOL_OVERVIEW_MAX_LENGTH = 200;
 export const TOOL_DETAILS_OVERVIEW_MAX_LENGTH = 600;
 export const TOOL_DISCOVER_MAX_PAGE = 5;
 export const TOOL_RATING_SORT_MIN_VOTES = 200;
+export const TOOL_RATING_SORT_MIN_VOTES_LOCAL = 50;
+export const TOOL_RATING_SORT_MIN_VOTES_LOCAL_TV = 10;
+export const TOOL_POPULARITY_SORT_MIN_VOTES_LOCAL = 10;
+export const TOOL_DISCOVER_MIN_NEW_TITLES = 15;
+export const TOOL_DISCOVER_PAGES_PER_CALL = 3;
 export const TOOL_QUERY_MAX_LENGTH = 255;
 
 export const TASTE_PROFILE_DEADLINE_MS = 60_000;
 export const TASTE_PROFILE_MAX_WORDS = 150;
 
-export const TASTE_DIGEST_LIMITS = {
+export const TASTE_DATA_LIMITS = {
   titles: 10,
-  genres: 6,
-  keywords: 12,
-  directors: 5,
+  genres: 30,
+  keywords: 100,
+  directors: 30,
 };
+
+export const TASTE_DIGEST_SECTIONS = {
+  genres: { limit: 6, minRated: 3 },
+  keywords: { limit: 12, minRated: 3 },
+  directors: { limit: 5, minRated: 2 },
+};
+
+export const THEME_VALUES_LIMIT = 5;
+export const THEME_MIN_TITLES = 5;
+export const THEME_KEYWORD_MIN_TITLES = 2;
+export const THEME_ANCHOR_MIN_RATING = 7;
+export const THEME_ANCHORS_LIMIT = 6;
+export const THEME_CANDIDATES_CHECK_LIMIT = 60;
+export const THEME_CANDIDATES_LIMIT = 15;
+
+export const THEME_DIGEST_LIMITS = {
+  genres: 10,
+  keywords: 15,
+  rated: 10,
+  unrated: 20,
+};
+
+export const TASTE_DIGEST_IGNORED_KEYWORDS = new Set([
+  'aftercreditsstinger',
+  'duringcreditsstinger',
+]);

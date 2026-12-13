@@ -8,6 +8,7 @@ import { UserPreferenceModule } from '../user-preference/user-preference.module'
 import { AiService } from './ai.service';
 import { LibraryAgentToolsService } from './tools/library-agent-tools.service';
 import { PreferenceAgentToolsService } from './tools/preference-agent-tools.service';
+import { ThemeCandidatesService } from './tools/theme-candidates.service';
 import { TmdbAgentToolsService } from './tools/tmdb-agent-tools.service';
 
 @Module({
@@ -17,6 +18,7 @@ import { TmdbAgentToolsService } from './tools/tmdb-agent-tools.service';
     TmdbAgentToolsService,
     LibraryAgentToolsService,
     PreferenceAgentToolsService,
+    ThemeCandidatesService,
   ],
   exports: [AiService],
 })
