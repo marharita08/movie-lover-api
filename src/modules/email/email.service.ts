@@ -14,8 +14,11 @@ import {
 import { brevoConfig } from 'src/config';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+import { describeError, errorStack } from 'src/utils';
 
 @Injectable()
+@TraceCalls({ redact: ['sendEmail'] })
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
   private readonly client: TransactionalEmailsApi;
@@ -46,7 +49,10 @@ export class EmailService {
     try {
       await this.client.sendTransacEmail(sendSmtpEmail);
     } catch (error) {
-      this.logger.error('Error sending email:', error);
+      this.logger.error(
+        `Error sending email: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new InternalServerErrorException(
         this.i18n.t(TranslationKeys.ERROR_EMAIL_SEND_FAILED),
       );

@@ -2,6 +2,8 @@ import { config } from 'dotenv';
 import * as path from 'path';
 import { DataSource } from 'typeorm';
 
+import { INVALID_WHERE_VALUES_BEHAVIOR } from './const/invalid-where-values-behavior';
+
 config();
 
 const isCompiled = __filename.endsWith('.js');
@@ -16,4 +18,5 @@ export default new DataSource({
   database: process.env.DB_NAME,
   entities: [path.join(__dirname, `entities/*.${ext}`)],
   migrations: [path.join(__dirname, `migrations/*.${ext}`)],
+  invalidWhereValuesBehavior: INVALID_WHERE_VALUES_BEHAVIOR,
 });

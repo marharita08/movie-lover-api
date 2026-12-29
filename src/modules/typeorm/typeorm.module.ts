@@ -4,9 +4,10 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { appConfig, databaseConfig } from 'src/config';
 import { NodeEnv } from 'src/config/node-env.enum';
+import { INVALID_WHERE_VALUES_BEHAVIOR } from 'src/const/invalid-where-values-behavior';
 import {
   ChatMessage,
-  File,
+  ChatSummary,
   List,
   ListMediaItem,
   MediaItem,
@@ -15,7 +16,9 @@ import {
   Person,
   ResetPasswordToken,
   Session,
+  TasteProfile,
   User,
+  UserPreference,
 } from 'src/entities';
 
 @Module({
@@ -35,18 +38,21 @@ import {
         database: dbConfig.name,
         entities: [
           ChatMessage,
+          ChatSummary,
           User,
           Otp,
           ResetPasswordToken,
           Session,
-          File,
           List,
           ListMediaItem,
           MediaItem,
           Person,
           MediaPerson,
+          TasteProfile,
+          UserPreference,
         ],
         synchronize: app.nodeEnv === NodeEnv.DEVELOPMENT,
+        invalidWhereValuesBehavior: INVALID_WHERE_VALUES_BEHAVIOR,
       }),
     }),
   ],

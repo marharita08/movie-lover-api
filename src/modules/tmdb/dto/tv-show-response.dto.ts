@@ -1,4 +1,4 @@
-export interface TvShowResponseDto {
+export class TvShowResponseDto {
   backdropPath: string | null;
   firstAirDate: string;
   genreIds: number[];

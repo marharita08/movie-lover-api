@@ -10,6 +10,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { googleOAuthConfig } from 'src/config/google-oauth.config';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { describeError, errorStack } from 'src/utils';
 
 @Injectable()
 export class GoogleAuthService {
@@ -52,7 +53,10 @@ export class GoogleAuthService {
         name: payload.name,
       };
     } catch (error) {
-      this.logger.error('Authorization failed', error);
+      this.logger.error(
+        `Authorization failed: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new UnauthorizedException(
         this.i18n.t(TranslationKeys.ERROR_AUTHORIZATION_FAILED),
       );

@@ -27,15 +27,16 @@ What would you like to watch today?`,
     'Your token has expired or is not valid',
   [TranslationKeys.ERROR_RECOMMENDATIONS_FAILED]:
     'An error occurred while generating recommendations. Please try again.',
+  [TranslationKeys.CHAT_RECOMMENDATIONS_DEFAULT_TEXT]:
+    'Here are some recommendations for you.',
   [TranslationKeys.ERROR_CSV_EMPTY]: 'CSV file is empty',
   [TranslationKeys.ERROR_EMAIL_SEND_FAILED]: 'Unable to send email',
   [TranslationKeys.VALIDATION_FAILED]: 'Validation failed. {details}',
   [TranslationKeys.VALIDATION_FAILED_ROWS]:
     'Validation failed for at least {count} rows. First errors - {details}. Please fix the errors and try again.',
-  [TranslationKeys.ERROR_FILE_NOT_FOUND]: 'File not found',
-  [TranslationKeys.ERROR_FILE_NOT_FOUND_OR_ACCESS_DENIED]:
-    'File not found or access denied',
   [TranslationKeys.ERROR_LIST_NOT_FOUND]: 'List with ID {id} not found',
+  [TranslationKeys.ERROR_PREFERENCE_NOT_FOUND]:
+    'Preference with ID {id} not found',
   [TranslationKeys.ERROR_LIST_STILL_PROCESSING]:
     'List is still processing. Please try again later.',
   [TranslationKeys.ERROR_LIST_PROCESSING_FAILED]:
@@ -43,6 +44,9 @@ What would you like to watch today?`,
   [TranslationKeys.ERROR_OTP_RESEND_WAIT]:
     'Please wait {seconds} seconds before resending OTP',
   [TranslationKeys.ERROR_OTP_INVALID_OR_EXPIRED]: 'Invalid or expired OTP',
+  [TranslationKeys.ERROR_OTP_TOO_MANY_ATTEMPTS]:
+    'Too many invalid attempts. Please request a new code',
+  [TranslationKeys.ERROR_ACCESS_DENIED]: 'Access denied',
   [TranslationKeys.ERROR_TOKEN_INVALID_OR_EXPIRED]: 'Invalid or expired token',
   [TranslationKeys.ERROR_MOVIES_FETCH_FAILED]: 'Failed to fetch movies',
   [TranslationKeys.ERROR_MOVIE_NOT_FOUND]: 'Movie not found',
@@ -54,21 +58,22 @@ What would you like to watch today?`,
   [TranslationKeys.ERROR_PERSON_NOT_FOUND]: 'Person not found',
   [TranslationKeys.ERROR_PERSON_FETCH_FAILED]: 'Failed to get person',
   [TranslationKeys.ERROR_SEARCH_FAILED]: 'Failed to search',
+  [TranslationKeys.ERROR_TMDB_REQUEST_FAILED]: 'Failed to fetch data from TMDB',
   [TranslationKeys.ERROR_USER_NOT_FOUND]: 'User not found',
   [TranslationKeys.ERROR_AI_SERVICE_UNAVAILABLE]:
     'AI service is currently unavailable. Please try again later.',
-  [TranslationKeys.ERROR_LIST_FILE_DOWNLOAD_FAILED]:
-    'Failed to download list file. Please try again.',
-  [TranslationKeys.ERROR_LIST_FILE_UPLOAD_FAILED]:
-    'Failed to process list file. Please try again.',
   [TranslationKeys.ERROR_AI_RESPONSE_PARSE_FAILED]:
     'Failed to parse recommendations. Please try again.',
   [TranslationKeys.ERROR_AI_RATE_LIMIT]:
     'Too many requests to the AI service. Please try again later.',
+  [TranslationKeys.ERROR_AI_DAILY_QUOTA]:
+    'The daily limit of AI requests has been reached. Please try again tomorrow.',
   [TranslationKeys.ERROR_AI_SAFETY_BLOCK]:
     'The request could not be processed due to safety restrictions. Please rephrase your message and try again.',
   [TranslationKeys.ERROR_AI_UNEXPECTED_ERROR]:
     'Unexpected error happend while getting response from AI.',
+  [TranslationKeys.ERROR_AI_STEP_LIMIT]:
+    "I couldn't finish the search this time. Please try again or make the request more specific.",
   [TranslationKeys.ERROR_CSV_NO_FILE]: 'No file provided',
   [TranslationKeys.ERROR_CSV_INVALID_EXTENSION]:
     'Invalid file extension. Expected .csv but got {extension}',

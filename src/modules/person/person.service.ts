@@ -3,11 +3,15 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import { CLEANUP_SAFETY_BUFFER_MS } from 'src/const/cleanup-safety-buffer';
 import { Person } from 'src/entities';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+import { describeError, errorStack } from 'src/utils';
 
 import { GetOrCreatePersonDto } from './dto/get-or-create-person.dto';
 
 @Injectable()
+@TraceCalls()
 export class PersonService {
   private readonly logger = new Logger(PersonService.name);
 
@@ -25,6 +29,9 @@ export class PersonService {
         .createQueryBuilder('person')
         .leftJoin('person.mediaPerson', 'mediaPerson')
         .where('mediaPerson.id IS NULL')
+        .andWhere('person.createdAt < :cutoffDate', {
+          cutoffDate: new Date(Date.now() - CLEANUP_SAFETY_BUFFER_MS),
+        })
         .getMany();
 
       this.logger.log(
@@ -43,7 +50,10 @@ export class PersonService {
 
       this.logger.log('Completed cleanup of orphaned people');
     } catch (error) {
-      this.logger.error('Error in cleanupOrphanedPeople cron job:', error);
+      this.logger.error(
+        `Error in cleanupOrphanedPeople cron job: ${describeError(error)}`,
+        errorStack(error),
+      );
     }
   }
 

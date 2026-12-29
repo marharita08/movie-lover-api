@@ -34,6 +34,18 @@ export class MediaItem extends BaseEntity {
   @Column('text', { array: true, default: [] })
   companies: string[];
 
+  @Column('text', { array: true, default: [] })
+  keywords: string[];
+
+  @Column({ type: 'int', nullable: true })
+  collectionId: number | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  collectionName: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  originalLanguage: string | null;
+
   @Column({ type: 'date', nullable: true })
   nextEpisodeAirDate: Date | null;
 

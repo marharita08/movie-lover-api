@@ -9,6 +9,7 @@ import * as Papa from 'papaparse';
 
 import { TranslationKeys } from 'src/const/translations/keys';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 
 export interface ParseOptions {
   header?: boolean;
@@ -19,6 +20,7 @@ export interface ParseOptions {
 }
 
 @Injectable()
+@TraceCalls()
 export class CsvParserService {
   constructor(private readonly i18n: TranslationService) {}
 

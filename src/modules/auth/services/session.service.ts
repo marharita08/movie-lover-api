@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 
 import { TranslationKeys } from 'src/const/translations/keys';
 import { Session } from 'src/entities';
@@ -73,5 +73,16 @@ export class SessionService {
 
   async deleteAllSessions(userId: string): Promise<void> {
     await this.sessionRepository.delete({ userId });
+  }
+
+  async deleteOtherSessions(
+    userId: string,
+    currentSessionId: string,
+  ): Promise<void> {
+    await this.sessionRepository.delete({ userId, id: Not(currentSessionId) });
+  }
+
+  async delete(id: string): Promise<void> {
+    await this.sessionRepository.delete({ id });
   }
 }

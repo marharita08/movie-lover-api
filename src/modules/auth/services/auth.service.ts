@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -17,6 +18,7 @@ import { generateSessionId } from 'src/utils';
 
 import { OtpPurposeToEmailSubject } from '../const';
 import {
+  AuthUserDto,
   ChangePasswordDto,
   ForgotPasswordDto,
   GoogleLoginDto,
@@ -178,13 +180,40 @@ export class AuthService {
     return this.userService.update(id, updateUserDto);
   }
 
-  public async deleteUser(id: string) {
+  public async deleteUser(id: string, currentUserId: string) {
+    if (id !== currentUserId) {
+      throw new ForbiddenException(
+        this.i18n.t(TranslationKeys.ERROR_ACCESS_DENIED),
+      );
+    }
+
     return this.userService.delete(id);
+  }
+
+  public async logout(refreshToken: string): Promise<void> {
+    if (!refreshToken) {
+      return;
+    }
+
+    try {
+      const session = await this.tokenService.verifyRefreshToken(refreshToken);
+      await this.sessionService.delete(session.id);
+    } catch (error) {
+      if (!(error instanceof UnauthorizedException)) {
+        throw error;
+      }
+    }
   }
 
   public async forgotPassword(forgotPasswordDto: ForgotPasswordDto) {
     const { email } = forgotPasswordDto;
-    await this.userService.getByEmailOrThrow(email);
+    const response = this.i18n.t(TranslationKeys.PASSWORD_RESET_EMAIL_SENT);
+
+    const user = await this.userService.getByEmail(email);
+    if (!user) {
+      return { message: response };
+    }
+
     const code = await this.otpService.create(email, OtpPurpose.RESET_PASSWORD);
 
     const subject: string = this.i18n.t(
@@ -193,7 +222,6 @@ export class AuthService {
     const body = this.i18n.t(TranslationKeys.OTP_EMAIL_BODY, {
       args: { code },
     });
-    const response = this.i18n.t(TranslationKeys.PASSWORD_RESET_EMAIL_SENT);
 
     await this.emailService.sendEmail(email, `Movie Lover - ${subject}`, body);
 
@@ -226,13 +254,13 @@ export class AuthService {
   }
 
   public async changePassword(
-    email: string,
+    user: AuthUserDto,
     changePasswordDto: ChangePasswordDto,
   ) {
     const { password } = changePasswordDto;
-    const user = await this.userService.getByEmailOrThrow(email);
     const passwordHash = await this.hashService.hash(password);
     await this.userService.update(user.id, { passwordHash });
+    await this.sessionService.deleteOtherSessions(user.id, user.sessionId);
   }
 
   async googleLogin(

@@ -17,8 +17,8 @@ Backend service for the Movie Lover application — a platform for analyzing you
   - Enrichment with detailed metadata from TMDB API
 
 - **AI Chat**
-  - Movie and TV show recommendations powered by Google Gemini 2.5 Flash
-  - Personalized suggestions based on your imported IMDB lists
+  - Movie and TV show recommendations from a Google Gemini agent with model fallback (LangChain.js / LangGraph) using TMDB and library tools
+  - Personalized suggestions based on your imported IMDB lists, excluding titles already in your lists or recommended before
   - Chat history persistence
 
 - **List Analytics**
@@ -40,17 +40,16 @@ Backend service for the Movie Lover application — a platform for analyzing you
 | ORM | TypeORM |
 | Cache | Redis |
 | Auth | JWT, Google OAuth 2.0 |
-| AI | Google Gemini 2.5 Flash |
+| AI | Google Gemini 3.x Flash-Lite / Flash and Gemma 4 with per-model fallback, LangChain.js (LangGraph) |
 | External API | TMDB (The Movie Database) |
 | Email | Brevo |
-| File Storage | Google Cloud Storage |
 | Testing | Jest |
 
 ## Getting Started
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 24+
 - PostgreSQL
 - Redis
 
@@ -69,6 +68,8 @@ Create a `.env` file in the root directory:
 NODE_ENV=development
 PORT=3001
 FRONTEND_URL=http://localhost:5173
+# Optional: call tracing, defaults to true in development and false otherwise
+TRACE_CALLS=true
 
 # JWT
 JWT_SECRET=your_jwt_secret
@@ -91,12 +92,6 @@ DB_NAME=movie-lover
 # TMDB
 TMDB_URL=https://api.themoviedb.org/3/
 TMDB_TOKEN=your_tmdb_token
-
-# Google Cloud Storage
-GCP_PROJECT_ID=your_project_id
-GCP_BUCKET_NAME=your_bucket_name
-GCP_CLIENT_EMAIL=your_client_email
-GCP_PRIVATE_KEY=your_private_key
 
 # Redis
 REDIS_HOST=localhost
@@ -135,8 +130,17 @@ npm run migration:revert
 
 ### Running with Docker
 ```bash
-docker compose up --build
+# Development: backend with hot reload, PostgreSQL and Redis
+docker compose -f docker-compose.dev.yml up --build
+
+# Production: prebuilt image from GHCR and Redis, with an external PostgreSQL
+docker compose up
 ```
+
+### Call Tracing
+When `TRACE_CALLS` is enabled, the app logs every service and controller method call with its
+arguments, result and duration, along with the AI graph steps, model thoughts and tool calls.
+Values are truncated and secrets are masked. Logs go to the console and to `logs/trace.log`.
 
 ### Tests
 ```bash
@@ -154,12 +158,11 @@ src/
 ├── entities/          # TypeORM entities
 ├── migrations/        # Database migrations
 ├── modules/
-│   ├── ai/            # Gemini AI integration
+│   ├── ai/            # Recommendation agent and its tools
 │   ├── auth/          # Authentication & authorization
 │   ├── chat/          # AI chat
 │   ├── csv-parser/    # CSV parsing
 │   ├── email/         # Email service
-│   ├── file/          # File upload & storage
 │   ├── hash/          # Password hashing
 │   ├── list/          # IMDB list management & analytics
 │   ├── list-media-item/
@@ -168,7 +171,6 @@ src/
 │   ├── otp/           # One-time passwords
 │   ├── person/        # People (actors, directors)
 │   ├── reset-password-token/
-│   ├── storage/       # Google Cloud Storage integration
 │   ├── tmdb/          # TMDB API integration
 │   ├── typeorm/       # Database configuration
 │   └── user/          # User management

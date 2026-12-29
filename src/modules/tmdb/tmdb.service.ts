@@ -16,37 +16,54 @@ import { tmdbConfig } from 'src/config';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { Language, MediaType } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
-import { toSnakeCase } from 'src/utils';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+import { describeError, errorStack, toSnakeCase } from 'src/utils';
 
 import {
   CastMemberDto,
+  CollectionDetailsResponseDto,
+  CombinedCreditsResponseDto,
+  CompanyDto,
   CreditsResponseDto,
   CrewMemberDto,
+  DiscoverFiltersDto,
   DiscoverMoviesQueryDto,
+  DiscoverSortBy,
+  KeywordMatchMode,
   MovieDetailsResponseDto,
   MovieSearchQueryDto,
   MoviesResponseDto,
   MultiSearchQueryDto,
   MultiSearchResponseDto,
+  NamedEntityDto,
   PersonResponseDto,
+  PersonSearchResultDto,
+  TmdbCollectionDetailsResponseDto,
+  TmdbCombinedCreditsResponseDto,
+  TmdbCompanyDto,
   TmdbCreditsResponseDto,
   TmdbFindResponseDto,
+  TmdbGenresResponseDto,
   TmdbMovieDetailsResponseDto,
   TMDBMoviesResponseDto,
   TmdbMultiSearchResponseDto,
+  TmdbNamedEntityDto,
   TmdbPaginatedResponseDto,
   TmdbPersonResponseDto,
+  TmdbPersonSearchResultDto,
   TmdbTvShowDetailsResponseDto,
   TmdbTvShowResponseDto,
   TvShowDetailsResponseDto,
   TvShowResponseDto,
 } from './dto';
 import { TmdbResponseMapperService } from './tmdb-response-mapper.service';
+import { DISCOVER_CACHE_TTL_MS, DISCOVER_SORT_FIELDS } from './const/discover';
 import { FindMediaResponseDto } from './dto/find-media-response.dto';
 import { PaginatedResponseDto } from './dto/paginated-response.dto';
 import { TvShowSearchQueryDto } from './dto/tv-show-search-query.dto';
 
 @Injectable()
+@TraceCalls()
 export class TmdbService {
   private readonly http: AxiosInstance;
   private readonly logger = new Logger(TmdbService.name);
@@ -109,7 +126,10 @@ export class TmdbService {
       );
       return this.tmdbResponseMapperService.mapMoviesResponse(data);
     } catch (error) {
-      this.logger.error(`Error fetching movies:`, error);
+      this.logger.error(
+        `Error fetching movies: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new InternalServerErrorException(
         axios.isAxiosError(error) && error.response?.data?.status_message
           ? error.response.data.status_message
@@ -129,7 +149,7 @@ export class TmdbService {
     try {
       const { data } = await this.http.get<TmdbMovieDetailsResponseDto>(
         `/movie/${id}`,
-        { params: { language } },
+        { params: { append_to_response: 'keywords', language } },
       );
       const mapped = this.tmdbResponseMapperService.mapMovieDetails(data);
 
@@ -137,7 +157,10 @@ export class TmdbService {
 
       return mapped;
     } catch (error) {
-      this.logger.error(`Error fetching movie details ${id}:`, error);
+      this.logger.error(
+        `Error fetching movie details ${id}: ${describeError(error)}`,
+        errorStack(error),
+      );
 
       if (
         axios.isAxiosError(error) &&
@@ -200,7 +223,10 @@ export class TmdbService {
 
       return null;
     } catch (error) {
-      this.logger.error(`Error finding media by IMDB ID ${imdbId}:`, error);
+      this.logger.error(
+        `Error finding media by IMDB ID ${imdbId}: ${describeError(error)}`,
+        errorStack(error),
+      );
       return null;
     }
   }
@@ -220,7 +246,7 @@ export class TmdbService {
       const { data } = await this.http.get<TmdbTvShowDetailsResponseDto>(
         `/tv/${tvShowId}`,
         {
-          params: { append_to_response: 'external_ids', language },
+          params: { append_to_response: 'external_ids,keywords', language },
         },
       );
 
@@ -230,7 +256,10 @@ export class TmdbService {
 
       return mapped;
     } catch (error) {
-      this.logger.error(`Error getting TV show details ${tvShowId}:`, error);
+      this.logger.error(
+        `Error getting TV show details ${tvShowId}: ${describeError(error)}`,
+        errorStack(error),
+      );
 
       if (
         axios.isAxiosError(error) &&
@@ -272,7 +301,10 @@ export class TmdbService {
 
       return mapped;
     } catch (error) {
-      this.logger.error(`Error getting movie credits ${movieId}:`, error);
+      this.logger.error(
+        `Error getting movie credits ${movieId}: ${describeError(error)}`,
+        errorStack(error),
+      );
       return null;
     }
   }
@@ -299,7 +331,10 @@ export class TmdbService {
 
       return mapped;
     } catch (error) {
-      this.logger.error(`Error getting TV show credits ${tvShowId}:`, error);
+      this.logger.error(
+        `Error getting TV show credits ${tvShowId}: ${describeError(error)}`,
+        errorStack(error),
+      );
       return null;
     }
   }
@@ -326,7 +361,10 @@ export class TmdbService {
 
       return mapped;
     } catch (error) {
-      this.logger.error(`Error getting person ${personId}:`, error);
+      this.logger.error(
+        `Error getting person ${personId}: ${describeError(error)}`,
+        errorStack(error),
+      );
 
       if (
         axios.isAxiosError(error) &&
@@ -361,7 +399,10 @@ export class TmdbService {
       );
       return this.tmdbResponseMapperService.mapMultiSearch(data);
     } catch (error) {
-      this.logger.error(`Error searching for ${query.query}:`, error);
+      this.logger.error(
+        `Error searching for ${query.query}: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new InternalServerErrorException(
         axios.isAxiosError(error) && error.response?.data?.status_message
           ? error.response.data.status_message
@@ -383,7 +424,10 @@ export class TmdbService {
       );
       return this.tmdbResponseMapperService.mapMoviesResponse(data);
     } catch (error) {
-      this.logger.error(`Error searching for ${query.query}:`, error);
+      this.logger.error(
+        `Error searching for ${query.query}: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new InternalServerErrorException(
         axios.isAxiosError(error) && error.response?.data?.status_message
           ? error.response.data.status_message
@@ -406,13 +450,142 @@ export class TmdbService {
       });
       return this.tmdbResponseMapperService.mapTvShows(data);
     } catch (error) {
-      this.logger.error(`Error searching for ${query.query}:`, error);
+      this.logger.error(
+        `Error searching for ${query.query}: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new InternalServerErrorException(
         axios.isAxiosError(error) && error.response?.data?.status_message
           ? error.response.data.status_message
           : this.i18n.t(TranslationKeys.ERROR_SEARCH_FAILED),
       );
     }
+  }
+
+  async getMovieRecommendations(
+    movieId: number,
+    language: Language = Language.ENGLISH,
+  ): Promise<MoviesResponseDto> {
+    return this.getCached(`movie-recommendations:${movieId}:${language}`, () =>
+      this.fetchFromApi<TMDBMoviesResponseDto>(
+        `/movie/${movieId}/recommendations`,
+        { language },
+      ).then((data) => this.tmdbResponseMapperService.mapMoviesResponse(data)),
+    );
+  }
+
+  async getTVShowRecommendations(
+    tvShowId: number,
+    language: Language = Language.ENGLISH,
+  ): Promise<PaginatedResponseDto<TvShowResponseDto>> {
+    return this.getCached(`tv-recommendations:${tvShowId}:${language}`, () =>
+      this.fetchFromApi<TmdbPaginatedResponseDto<TmdbTvShowResponseDto>>(
+        `/tv/${tvShowId}/recommendations`,
+        { language },
+      ).then((data) => this.tmdbResponseMapperService.mapTvShows(data)),
+    );
+  }
+
+  async searchPeople(
+    query: string,
+    language: Language = Language.ENGLISH,
+  ): Promise<PaginatedResponseDto<PersonSearchResultDto>> {
+    const data = await this.fetchFromApi<
+      TmdbPaginatedResponseDto<TmdbPersonSearchResultDto>
+    >('/search/person', { query, language });
+    return this.tmdbResponseMapperService.mapPersonSearch(data);
+  }
+
+  async searchCompanies(
+    query: string,
+  ): Promise<PaginatedResponseDto<CompanyDto>> {
+    const data = await this.fetchFromApi<
+      TmdbPaginatedResponseDto<TmdbCompanyDto>
+    >('/search/company', { query });
+    return this.tmdbResponseMapperService.mapCompanySearch(data);
+  }
+
+  async searchKeywords(
+    query: string,
+  ): Promise<PaginatedResponseDto<NamedEntityDto>> {
+    const data = await this.fetchFromApi<
+      TmdbPaginatedResponseDto<TmdbNamedEntityDto>
+    >('/search/keyword', { query });
+    return {
+      page: data.page,
+      results: data.results.map(({ id, name }) => ({ id, name })),
+      totalPages: data.total_pages,
+      totalResults: data.total_results,
+    };
+  }
+
+  async getPersonCombinedCredits(
+    personId: number,
+    language: Language = Language.ENGLISH,
+  ): Promise<CombinedCreditsResponseDto> {
+    return this.getCached(`person-credits:${personId}:${language}`, () =>
+      this.fetchFromApi<TmdbCombinedCreditsResponseDto>(
+        `/person/${personId}/combined_credits`,
+        { language },
+      ).then((data) => this.tmdbResponseMapperService.mapCombinedCredits(data)),
+    );
+  }
+
+  async getCollection(
+    collectionId: number,
+    language: Language = Language.ENGLISH,
+  ): Promise<CollectionDetailsResponseDto> {
+    return this.getCached(`collection:${collectionId}:${language}`, () =>
+      this.fetchFromApi<TmdbCollectionDetailsResponseDto>(
+        `/collection/${collectionId}`,
+        { language },
+      ).then((data) =>
+        this.tmdbResponseMapperService.mapCollectionDetails(data),
+      ),
+    );
+  }
+
+  async getGenres(
+    type: MediaType,
+    language: Language = Language.ENGLISH,
+  ): Promise<NamedEntityDto[]> {
+    return this.getCached(`genres:${type}:${language}`, () =>
+      this.fetchFromApi<TmdbGenresResponseDto>(`/genre/${type}/list`, {
+        language,
+      }).then((data) => data.genres),
+    );
+  }
+
+  async discoverMoviesByFilters(
+    filters: DiscoverFiltersDto,
+  ): Promise<MoviesResponseDto> {
+    const params = this.buildDiscoverParams(MediaType.MOVIE, filters);
+    return this.getCached(
+      this.generateCacheKey('discover:movie:filters', params),
+      () =>
+        this.fetchFromApi<TMDBMoviesResponseDto>(
+          '/discover/movie',
+          params,
+        ).then((data) =>
+          this.tmdbResponseMapperService.mapMoviesResponse(data),
+        ),
+      DISCOVER_CACHE_TTL_MS,
+    );
+  }
+
+  async discoverTVShowsByFilters(
+    filters: DiscoverFiltersDto,
+  ): Promise<PaginatedResponseDto<TvShowResponseDto>> {
+    const params = this.buildDiscoverParams(MediaType.TV, filters);
+    return this.getCached(
+      this.generateCacheKey('discover:tv:filters', params),
+      () =>
+        this.fetchFromApi<TmdbPaginatedResponseDto<TmdbTvShowResponseDto>>(
+          '/discover/tv',
+          params,
+        ).then((data) => this.tmdbResponseMapperService.mapTvShows(data)),
+      DISCOVER_CACHE_TTL_MS,
+    );
   }
 
   getTopActors(
@@ -430,6 +603,90 @@ export class TmdbService {
     if (!credits?.crew) return [];
 
     return credits.crew.filter((person) => person.job === 'Director');
+  }
+
+  private buildDiscoverParams(
+    type: MediaType,
+    filters: DiscoverFiltersDto,
+  ): Record<string, string | number | boolean> {
+    const dateField =
+      type === MediaType.MOVIE ? 'primary_release_date' : 'first_air_date';
+    const params: Record<string, string | number | boolean | undefined> = {
+      language: filters.language || Language.ENGLISH,
+      include_adult: false,
+      page: filters.page,
+      sort_by:
+        DISCOVER_SORT_FIELDS[type][filters.sortBy ?? DiscoverSortBy.POPULARITY],
+      with_genres: filters.genreIds?.join(','),
+      with_keywords: filters.keywordIds?.join(
+        filters.keywordMode === KeywordMatchMode.ALL ? ',' : '|',
+      ),
+      with_companies: filters.companyIds?.join('|'),
+      with_origin_country: filters.originCountry,
+      with_original_language: filters.originalLanguage,
+      'vote_count.gte': filters.minVoteCount,
+      [`${dateField}.gte`]: filters.releaseDateFrom,
+      [`${dateField}.lte`]: filters.releaseDateTo,
+    };
+
+    if (type === MediaType.MOVIE) {
+      params.with_people = filters.personIds?.join(',');
+    }
+
+    return Object.fromEntries(
+      Object.entries(params).filter(
+        (entry): entry is [string, string | number | boolean] =>
+          entry[1] !== undefined && entry[1] !== '',
+      ),
+    );
+  }
+
+  private async getCached<T>(
+    cacheKey: string,
+    load: () => Promise<T>,
+    ttl?: number,
+  ): Promise<T> {
+    const cached = await this.cacheManager.get<T>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const data = await load();
+    await this.cacheManager.set(cacheKey, data, ttl);
+
+    return data;
+  }
+
+  private async fetchFromApi<T>(
+    path: string,
+    params: Record<string, unknown>,
+  ): Promise<T> {
+    try {
+      const { data } = await this.http.get<T>(path, { params });
+      return data;
+    } catch (error) {
+      this.logger.error(
+        `Error requesting ${path}: ${describeError(error)}`,
+        errorStack(error),
+      );
+      const statusMessage = axios.isAxiosError(error)
+        ? error.response?.data?.status_message
+        : undefined;
+
+      if (
+        axios.isAxiosError(error) &&
+        error.response?.status === HttpStatus.NOT_FOUND
+      ) {
+        throw new NotFoundException(
+          statusMessage ||
+            this.i18n.t(TranslationKeys.ERROR_TMDB_REQUEST_FAILED),
+        );
+      }
+
+      throw new InternalServerErrorException(
+        statusMessage || this.i18n.t(TranslationKeys.ERROR_TMDB_REQUEST_FAILED),
+      );
+    }
   }
 
   private prepareQueryParams<T extends object>(query: T): Record<string, any> {

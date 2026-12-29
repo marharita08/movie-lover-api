@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+
 @Injectable()
+@TraceCalls({ redact: 'all' })
 export class HashService {
   private readonly saltRounds = 12;
 

@@ -6,9 +6,11 @@ import { TranslationKeys } from 'src/const/translations/keys';
 import { ResetPasswordToken } from 'src/entities';
 import { HashService } from 'src/modules/hash/hash.service';
 import { TranslationService } from 'src/modules/translation/translation.service';
+import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 import { generateResetPasswordToken } from 'src/utils';
 
 @Injectable()
+@TraceCalls({ redact: 'all' })
 export class ResetPasswordTokenService {
   constructor(
     @InjectRepository(ResetPasswordToken)

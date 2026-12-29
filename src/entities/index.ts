@@ -1,6 +1,6 @@
 export * from './base.entity';
 export * from './chat-message.entity';
-export * from './file.entity';
+export * from './chat-summary.entity';
 export * from './list.entity';
 export * from './list-media-item.entity';
 export * from './media-item.entity';
@@ -9,4 +9,6 @@ export * from './otp.entity';
 export * from './person.entity';
 export * from './reset-password-token.entity';
 export * from './session.entity';
+export * from './taste-profile.entity';
 export * from './user.entity';
+export * from './user-preference.entity';

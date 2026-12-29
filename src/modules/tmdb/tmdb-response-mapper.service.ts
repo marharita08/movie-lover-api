@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 
+import { MediaType } from 'src/entities';
+
 import {
+  CollectionDetailsResponseDto,
+  CombinedCreditsResponseDto,
+  CompanyDto,
   CreditsResponseDto,
   MovieDetailsResponseDto,
   MovieDto,
@@ -8,15 +13,22 @@ import {
   MultiSearchMediaType,
   MultiSearchResponseDto,
   PaginatedResponseDto,
+  PersonCreditDto,
   PersonResponseDto,
+  PersonSearchResultDto,
   TmdbAggregateCreditsResponseDto,
+  TmdbCollectionDetailsResponseDto,
+  TmdbCombinedCreditsResponseDto,
+  TmdbCompanyDto,
   TmdbCreditsResponseDto,
   TmdbMovieDetailsResponseDto,
   TMDBMovieDto,
   TMDBMoviesResponseDto,
   TmdbMultiSearchResponseDto,
   TmdbPaginatedResponseDto,
+  TmdbPersonCreditDto,
   TmdbPersonResponseDto,
+  TmdbPersonSearchResultDto,
   TmdbTvShowDetailsResponseDto,
   TmdbTvShowResponseDto,
   TvShowDetailsResponseDto,
@@ -79,6 +91,10 @@ export class TmdbResponseMapperService {
       video: tmdbMovieDetails.video,
       voteAverage: tmdbMovieDetails.vote_average,
       voteCount: tmdbMovieDetails.vote_count,
+      keywords: (tmdbMovieDetails.keywords?.keywords || []).map((keyword) => ({
+        id: keyword.id,
+        name: keyword.name,
+      })),
     };
   }
 
@@ -198,6 +214,10 @@ export class TmdbResponseMapperService {
       voteAverage: tmdbTvShowDetails.vote_average,
       voteCount: tmdbTvShowDetails.vote_count,
       imdbId: tmdbTvShowDetails.external_ids?.imdb_id,
+      keywords: (tmdbTvShowDetails.keywords?.results || []).map((keyword) => ({
+        id: keyword.id,
+        name: keyword.name,
+      })),
     };
   }
 
@@ -295,5 +315,74 @@ export class TmdbResponseMapperService {
       totalPages: data.total_pages,
       totalResults: data.total_results,
     };
+  }
+
+  mapPersonSearch(
+    data: TmdbPaginatedResponseDto<TmdbPersonSearchResultDto>,
+  ): PaginatedResponseDto<PersonSearchResultDto> {
+    return {
+      page: data.page,
+      results: data.results.map((person) => ({
+        id: person.id,
+        name: person.name,
+        knownForDepartment: person.known_for_department ?? null,
+      })),
+      totalPages: data.total_pages,
+      totalResults: data.total_results,
+    };
+  }
+
+  mapCompanySearch(
+    data: TmdbPaginatedResponseDto<TmdbCompanyDto>,
+  ): PaginatedResponseDto<CompanyDto> {
+    return {
+      page: data.page,
+      results: data.results.map((company) => ({
+        id: company.id,
+        name: company.name,
+        originCountry: company.origin_country || null,
+      })),
+      totalPages: data.total_pages,
+      totalResults: data.total_results,
+    };
+  }
+
+  mapCombinedCredits(
+    data: TmdbCombinedCreditsResponseDto,
+  ): CombinedCreditsResponseDto {
+    return {
+      cast: this.mapPersonCredits(data.cast, (credit) => credit.character),
+      crew: this.mapPersonCredits(data.crew, (credit) => credit.job),
+    };
+  }
+
+  mapCollectionDetails(
+    data: TmdbCollectionDetailsResponseDto,
+  ): CollectionDetailsResponseDto {
+    return {
+      id: data.id,
+      name: data.name,
+      overview: data.overview,
+      parts: (data.parts || []).map((part) => this.mapMovie(part)),
+    };
+  }
+
+  private mapPersonCredits(
+    credits: TmdbPersonCreditDto[] | undefined,
+    getRole: (credit: TmdbPersonCreditDto) => string | undefined,
+  ): PersonCreditDto[] {
+    const mediaTypes: string[] = Object.values(MediaType);
+
+    return (credits || [])
+      .filter((credit) => mediaTypes.includes(credit.media_type))
+      .map((credit) => ({
+        id: credit.id,
+        type: credit.media_type as MediaType,
+        title: credit.title ?? credit.name ?? '',
+        releaseDate: credit.release_date || credit.first_air_date || null,
+        role: getRole(credit) || null,
+        voteAverage: credit.vote_average,
+        voteCount: credit.vote_count,
+      }));
   }
 }

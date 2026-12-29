@@ -20,4 +20,7 @@ export class Otp extends BaseEntity {
 
   @Column({ type: 'timestamptz' })
   expiresAt: Date;
+
+  @Column({ type: 'int', default: 0 })
+  attempts: number;
 }

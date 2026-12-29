@@ -9,6 +9,11 @@ export const envValidationSchema = Joi.object({
     .default(NodeEnv.DEVELOPMENT),
   PORT: Joi.number().default(3001),
   FRONTEND_URL: Joi.string().uri().required(),
+  TRACE_CALLS: Joi.boolean().when('NODE_ENV', {
+    is: NodeEnv.DEVELOPMENT,
+    then: Joi.boolean().default(true),
+    otherwise: Joi.boolean().default(false),
+  }),
 
   // JWT
   JWT_SECRET: Joi.string().required(),
@@ -31,12 +36,6 @@ export const envValidationSchema = Joi.object({
   // TMDB
   TMDB_URL: Joi.string().uri().required(),
   TMDB_TOKEN: Joi.string().required(),
-
-  // Google Cloud Storage
-  GCP_PROJECT_ID: Joi.string().required(),
-  GCP_BUCKET_NAME: Joi.string().required(),
-  GCP_CLIENT_EMAIL: Joi.string().email().required(),
-  GCP_PRIVATE_KEY: Joi.string().required(),
 
   // Redis
   REDIS_HOST: Joi.string().required(),

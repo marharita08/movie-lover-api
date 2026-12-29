@@ -6,6 +6,7 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { jwtConfig } from 'src/config';
 import { UserService } from 'src/modules/user/user.service';
 
+import { AuthUserDto } from '../dto';
 import { JwtPayloadDto } from '../dto/jwt-payload.dto';
 import { SessionService } from '../services';
 
@@ -24,7 +25,7 @@ export class AccessTokenStrategy extends PassportStrategy(Strategy, 'jwt') {
     });
   }
 
-  async validate(payload: JwtPayloadDto) {
+  async validate(payload: JwtPayloadDto): Promise<AuthUserDto> {
     if (!payload.sessionId) {
       throw new UnauthorizedException('Invalid token payload');
     }
@@ -35,6 +36,9 @@ export class AccessTokenStrategy extends PassportStrategy(Strategy, 'jwt') {
       throw new UnauthorizedException('Session expired or not found');
     }
 
-    return this.userService.excludePrivateFields(session.user);
+    return {
+      ...this.userService.excludePrivateFields(session.user),
+      sessionId: session.id,
+    };
   }
 }
