@@ -27,8 +27,6 @@ import type { ConfigType } from '@nestjs/config';
 import {
   createAgent,
   modelCallLimitMiddleware,
-  modelFallbackMiddleware,
-  modelRetryMiddleware,
   toolCallLimitMiddleware,
 } from 'langchain';
 
@@ -51,20 +49,14 @@ import { MAX_PREFERENCE_LENGTH } from '../user-preference/const/user-preference-
 
 import {
   AGENT_DEADLINE_MS,
-  AGENT_FALLBACK_THINKING_BUDGET,
   AGENT_MODEL_CALL_LIMIT,
+  AGENT_MODELS,
   AGENT_RECURSION_LIMIT,
-  AGENT_THINKING_BUDGET,
+  AGENT_THINKING_LEVEL,
   AGENT_TOOL_CALL_LIMIT,
   CHAT_AGENT_MODEL_CALL_LIMIT,
   ChatIntent,
-  GeminiModel,
   MAX_LIST_NAME_LENGTH,
-  RETRIES_PER_MODEL,
-  RETRY_BACKOFF_FACTOR,
-  RETRY_BASE_DELAY_MS,
-  RETRY_MAX_DELAY_MS,
-  RETRYABLE_STATUSES,
   ROUTER_HISTORY_MESSAGES,
   SUMMARY_DEADLINE_MS,
   SUMMARY_MAX_WORDS,
@@ -72,6 +64,7 @@ import {
   TASTE_PROFILE_DEADLINE_MS,
   TASTE_PROFILE_MAX_WORDS,
   TEXT_DEADLINE_MS,
+  TEXT_MODELS,
   THEME_MIN_TITLES,
 } from './const/const';
 import {
@@ -86,6 +79,10 @@ import {
   routerDecisionSchema,
 } from './dto/router-decision.dto';
 import { TasteProfileSourceDto } from './dto/taste-profile-source.dto';
+import { getStatusCode, isDailyQuotaError } from './models/model-errors';
+import { ModelOption, runWithModelFallback } from './models/model-fallback';
+import { createModelFallbackMiddleware } from './models/model-fallback.middleware';
+import { ModelQuotaTracker } from './models/model-quota-tracker';
 import {
   CHAT_AGENT_PROMPT,
   EMPTY_WORK_LOG,
@@ -230,10 +227,10 @@ interface AgentRun {
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);
-  private readonly agentModel: ChatGoogle;
-  private readonly agentFallbackModel: ChatGoogle;
-  private readonly textModels: ChatGoogle[];
-  private readonly preciseModels: ChatGoogle[];
+  private readonly quota = new ModelQuotaTracker();
+  private readonly agentModels: ModelOption<ChatGoogle>[];
+  private readonly textModels: ModelOption<ChatGoogle>[];
+  private readonly preciseModels: ModelOption<ChatGoogle>[];
 
   constructor(
     private readonly i18n: TranslationService,
@@ -246,20 +243,13 @@ export class AiService {
     private readonly libraryToolsService: LibraryToolsService,
     private readonly tmdbService: TmdbService,
   ) {
-    this.agentModel = this.createModel(GeminiModel.FLASH, {
-      thinkingBudget: AGENT_THINKING_BUDGET,
-    });
-    this.agentFallbackModel = this.createModel(GeminiModel.FLASH_LITE, {
-      thinkingBudget: AGENT_FALLBACK_THINKING_BUDGET,
-    });
-    this.textModels = [
-      this.createModel(GeminiModel.FLASH_LITE),
-      this.createModel(GeminiModel.FLASH),
-    ];
-    this.preciseModels = [
-      this.createModel(GeminiModel.FLASH_LITE, { temperature: 0 }),
-      this.createModel(GeminiModel.FLASH, { temperature: 0 }),
-    ];
+    this.agentModels = AGENT_MODELS.map((name) =>
+      this.createModel(name, { thinkingLevel: AGENT_THINKING_LEVEL }),
+    );
+    this.textModels = TEXT_MODELS.map((name) => this.createModel(name));
+    this.preciseModels = TEXT_MODELS.map((name) =>
+      this.createModel(name, { temperature: 0 }),
+    );
   }
 
   /** Runs the conversation graph for the latest user message, emitting thinking, media and text events. */
@@ -730,7 +720,7 @@ export class AiService {
     finalStep?: Omit<FinalStepOptions, 'step'>,
   ): ResearchAgent {
     return createAgent({
-      model: this.agentModel,
+      model: this.agentModels[0].model,
       tools,
       systemPrompt,
       middleware: [
@@ -746,16 +736,7 @@ export class AiService {
           exitBehavior: 'continue',
         }),
         createDuplicateToolCallMiddleware(uncachedTools),
-        modelFallbackMiddleware(this.agentFallbackModel),
-        modelRetryMiddleware({
-          maxRetries: RETRIES_PER_MODEL,
-          retryOn: (error) => this.isRetryableError(error),
-          backoffFactor: RETRY_BACKOFF_FACTOR,
-          initialDelayMs: RETRY_BASE_DELAY_MS,
-          maxDelayMs: RETRY_MAX_DELAY_MS,
-          jitter: true,
-          onFailure: 'error',
-        }),
+        createModelFallbackMiddleware(this.agentModels, this.quota),
       ],
     }) as unknown as ResearchAgent;
   }
@@ -801,52 +782,28 @@ export class AiService {
   }
 
   private async withModelFallback<T>(
-    models: ChatGoogle[],
+    models: ModelOption<ChatGoogle>[],
     run: (model: ChatGoogle) => Promise<T>,
   ): Promise<T> {
-    let lastError: unknown;
-
-    for (const model of models) {
-      for (let attempt = 0; attempt <= RETRIES_PER_MODEL; attempt++) {
-        try {
-          return await run(model);
-        } catch (error) {
-          lastError = error;
-          if (!this.isRetryableError(error) || attempt === RETRIES_PER_MODEL) {
-            break;
-          }
-          await this.delay(attempt);
-        }
-      }
-    }
-
-    throw lastError;
-  }
-
-  private delay(attempt: number): Promise<void> {
-    const baseDelay = Math.min(
-      RETRY_BASE_DELAY_MS * RETRY_BACKOFF_FACTOR ** attempt,
-      RETRY_MAX_DELAY_MS,
-    );
-    const delayMs = baseDelay * (0.5 + Math.random() / 2);
-    return new Promise((resolve) => setTimeout(resolve, delayMs));
+    return runWithModelFallback(models, run, this.quota);
   }
 
   private createModel(
-    model: GeminiModel,
-    options: { temperature?: number; thinkingBudget?: number } = {},
-  ): ChatGoogle {
-    return new ChatGoogle({
-      model,
+    name: string,
+    options: { temperature?: number; thinkingLevel?: string } = {},
+  ): ModelOption<ChatGoogle> {
+    const model = new ChatGoogle({
+      model: name,
       apiKey: this.config.apiKey,
       temperature: options.temperature ?? 0.7,
       topP: 0.8,
       topK: 40,
       maxRetries: 0,
-      ...(options.thinkingBudget !== undefined
-        ? { thinkingBudget: options.thinkingBudget }
+      ...(options.thinkingLevel !== undefined
+        ? { thinkingLevel: options.thinkingLevel }
         : {}),
     });
+    return { name, model };
   }
 
   private async findLibraryKeys(
@@ -910,19 +867,6 @@ export class AiService {
       .join('\n');
   }
 
-  private getStatusCode(error: unknown): number | undefined {
-    if (error && typeof error === 'object' && 'statusCode' in error) {
-      const { statusCode } = error;
-      return typeof statusCode === 'number' ? statusCode : undefined;
-    }
-    return undefined;
-  }
-
-  private isRetryableError(error: unknown): boolean {
-    const status = this.getStatusCode(error);
-    return status !== undefined && RETRYABLE_STATUSES.has(status);
-  }
-
   private mapAgentError(error: unknown): HttpException {
     if (error instanceof HttpException) {
       return error;
@@ -930,7 +874,15 @@ export class AiService {
 
     const name = error instanceof Error ? error.name : undefined;
     const message = error instanceof Error ? error.message : '';
-    const status = this.getStatusCode(error);
+    const status = getStatusCode(error);
+
+    if (isDailyQuotaError(error)) {
+      this.logger.warn('Daily quota exhausted for every model');
+      return new HttpException(
+        this.i18n.t(TranslationKeys.ERROR_AI_DAILY_QUOTA),
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
 
     if (isModelCallLimitError(error)) {
       this.logger.warn('Agent ran out of model calls without submitting cards');

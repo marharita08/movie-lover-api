@@ -68,6 +68,8 @@ export const uk: Record<TranslationKeys, string> = {
     'Не вдалось обробити рекомендації. Будь ласка, спробуйте ще раз.',
   [TranslationKeys.ERROR_AI_RATE_LIMIT]:
     'Забагато запитів до служби штучного інтелекту. Будь ласка, спробуйте пізніше.',
+  [TranslationKeys.ERROR_AI_DAILY_QUOTA]:
+    'Денний ліміт запитів до ШІ вичерпано. Будь ласка, спробуйте завтра.',
   [TranslationKeys.ERROR_AI_SAFETY_BLOCK]:
     'Запит не може бути оброблений через обмеження безпеки. Будь ласка, змініть формулювання та спробуйте ще раз.',
   [TranslationKeys.ERROR_AI_UNEXPECTED_ERROR]:

@@ -18,8 +18,6 @@ import { Test, TestingModule } from '@nestjs/testing';
 import {
   createAgent,
   modelCallLimitMiddleware,
-  modelFallbackMiddleware,
-  modelRetryMiddleware,
   toolCallLimitMiddleware,
 } from 'langchain';
 
@@ -40,18 +38,19 @@ import { TranslationService } from '../translation/translation.service';
 
 import { AiService } from './ai.service';
 import {
-  AGENT_FALLBACK_THINKING_BUDGET,
-  AGENT_THINKING_BUDGET,
+  AGENT_MODELS,
+  AGENT_THINKING_LEVEL,
   ChatIntent,
   DEFAULT_CARD_LIMIT,
-  GeminiModel,
   MAX_CARD_LIMIT,
   TASTE_DATA_LIMITS,
+  TEXT_MODELS,
   THEME_MIN_TITLES,
 } from './const/const';
 import { AiStreamEventType } from './dto/ai-stream-event.dto';
 import { ConversationRequestDto } from './dto/conversation-request.dto';
 import { RouterDecisionDto } from './dto/router-decision.dto';
+import { DailyQuotaExhaustedError } from './models/model-errors';
 import { LibraryAgentToolsService } from './tools/library-agent-tools.service';
 import { PreferenceAgentToolsService } from './tools/preference-agent-tools.service';
 import { PreferenceRefs } from './tools/preference-refs';
@@ -73,8 +72,6 @@ jest.mock('langchain', () => ({
   createAgent: jest.fn(),
   modelCallLimitMiddleware: jest.fn(() => 'limit'),
   toolCallLimitMiddleware: jest.fn(() => 'toolLimit'),
-  modelFallbackMiddleware: jest.fn(() => 'fallback'),
-  modelRetryMiddleware: jest.fn(() => 'retry'),
 }));
 
 type FakeModel = {
@@ -93,10 +90,13 @@ type AgentParams = {
 enum ModelIndex {
   AGENT,
   AGENT_FALLBACK,
+  AGENT_LAST,
   TEXT,
   TEXT_FALLBACK,
+  TEXT_LAST,
   PRECISE,
   PRECISE_FALLBACK,
+  PRECISE_LAST,
 }
 
 async function* iterate<T>(items: T[]) {
@@ -310,27 +310,36 @@ describe('AiService', () => {
   afterEach(() => jest.clearAllMocks());
 
   it('should create agent, text and precise models with the configured key', () => {
-    expect(model(ModelIndex.AGENT).params).toMatchObject({
-      model: GeminiModel.FLASH,
-      apiKey: 'test-key',
-      maxRetries: 0,
-      thinkingBudget: AGENT_THINKING_BUDGET,
-    });
-    expect(model(ModelIndex.AGENT_FALLBACK).params).toMatchObject({
-      model: GeminiModel.FLASH_LITE,
-      thinkingBudget: AGENT_FALLBACK_THINKING_BUDGET,
-    });
-    expect(model(ModelIndex.TEXT).params).toMatchObject({
-      model: GeminiModel.FLASH_LITE,
-    });
-    expect(model(ModelIndex.TEXT).params).not.toHaveProperty('thinkingBudget');
-    expect(model(ModelIndex.PRECISE).params).toMatchObject({
-      model: GeminiModel.FLASH_LITE,
-      temperature: 0,
-    });
+    const params = (first: ModelIndex, count: number) =>
+      Array.from(
+        { length: count },
+        (_, offset) => model(first + offset).params,
+      );
+
+    expect(params(ModelIndex.AGENT, AGENT_MODELS.length)).toEqual(
+      AGENT_MODELS.map((name): unknown =>
+        expect.objectContaining({
+          model: name,
+          apiKey: 'test-key',
+          maxRetries: 0,
+          thinkingLevel: AGENT_THINKING_LEVEL,
+        }),
+      ),
+    );
+    expect(params(ModelIndex.TEXT, TEXT_MODELS.length)).toEqual(
+      TEXT_MODELS.map((name): unknown =>
+        expect.objectContaining({ model: name }),
+      ),
+    );
+    expect(model(ModelIndex.TEXT).params).not.toHaveProperty('thinkingLevel');
+    expect(params(ModelIndex.PRECISE, TEXT_MODELS.length)).toEqual(
+      TEXT_MODELS.map((name): unknown =>
+        expect.objectContaining({ model: name, temperature: 0 }),
+      ),
+    );
   });
 
-  it('should build agents with call limits, duplicate-call protection, fallback and retry', async () => {
+  it('should build agents with call limits, duplicate-call protection and model fallback', async () => {
     await service.streamReply(baseRequest(), onEvent);
 
     const { middleware } = agentParams();
@@ -340,33 +349,45 @@ describe('AiService', () => {
     expect(middleware[3]).toMatchObject({
       name: 'DuplicateToolCallMiddleware',
     });
-    expect(middleware.slice(4)).toEqual(['fallback', 'retry']);
+    expect(middleware[4]).toMatchObject({ name: 'ModelFallbackMiddleware' });
+    expect(middleware).toHaveLength(5);
+    expect(
+      (createAgent as jest.Mock).mock.calls[0][0] as { model: FakeModel },
+    ).toMatchObject({ model: model(ModelIndex.AGENT) });
     expect(toolCallLimitMiddleware).toHaveBeenCalledWith(
       expect.objectContaining({ exitBehavior: 'continue' }),
     );
     expect(modelCallLimitMiddleware).toHaveBeenCalledWith(
       expect.objectContaining({ exitBehavior: 'error' }),
     );
-    expect(modelFallbackMiddleware).toHaveBeenCalledWith(
-      model(ModelIndex.AGENT_FALLBACK),
-    );
-    expect(modelRetryMiddleware).toHaveBeenCalledWith(
-      expect.objectContaining({ onFailure: 'error' }),
-    );
   });
 
-  it('should treat 429/500/503 as retryable and 400 as not', async () => {
-    await service.streamReply(baseRequest(), onEvent);
+  it('should skip a model with exhausted daily quota in every later call', async () => {
+    const quotaError = Object.assign(
+      new Error('Generate content requests per day limit exceeded'),
+      { statusCode: HttpStatus.TOO_MANY_REQUESTS },
+    );
+    routerInvoke.mockRejectedValue(quotaError);
+    model(ModelIndex.PRECISE_FALLBACK).withStructuredOutput.mockReturnValue({
+      invoke: jest
+        .fn()
+        .mockResolvedValue(routerOutput(decision({ intent: ChatIntent.CHAT }))),
+    });
+    model(ModelIndex.PRECISE_FALLBACK).invoke.mockResolvedValue(
+      new AIMessage('Summary'),
+    );
+    model(ModelIndex.TEXT_FALLBACK).stream.mockResolvedValue(
+      iterate([new AIMessageChunk('Reply')]),
+    );
 
-    const { retryOn } = (modelRetryMiddleware as jest.Mock).mock.calls[0][0];
-    const withStatus = (statusCode: number) =>
-      Object.assign(new Error('x'), { statusCode });
+    const reply = await service.streamReply(baseRequest(), onEvent);
+    const summary = await service.summarizeConversation(null, []);
 
-    expect(retryOn(withStatus(HttpStatus.TOO_MANY_REQUESTS))).toBe(true);
-    expect(retryOn(withStatus(HttpStatus.SERVICE_UNAVAILABLE))).toBe(true);
-    expect(retryOn(withStatus(HttpStatus.INTERNAL_SERVER_ERROR))).toBe(true);
-    expect(retryOn(withStatus(HttpStatus.BAD_REQUEST))).toBe(false);
-    expect(retryOn(new Error('no status'))).toBe(false);
+    expect(routerInvoke).toHaveBeenCalledTimes(1);
+    expect(model(ModelIndex.TEXT).stream).not.toHaveBeenCalled();
+    expect(model(ModelIndex.PRECISE).invoke).not.toHaveBeenCalled();
+    expect(reply.text).toBe('Reply');
+    expect(summary).toBe('Summary');
   });
 
   describe('router', () => {
@@ -618,6 +639,7 @@ describe('AiService', () => {
       });
       model(ModelIndex.TEXT).stream.mockRejectedValue(error);
       model(ModelIndex.TEXT_FALLBACK).stream.mockRejectedValue(error);
+      model(ModelIndex.TEXT_LAST).stream.mockRejectedValue(error);
 
       const result = await service.streamReply(baseRequest(), onEvent);
 
@@ -1016,6 +1038,30 @@ describe('AiService', () => {
       });
     });
 
+    it('should map rate limit errors wrapped by middleware to 429', async () => {
+      const wrapped = new Error('wrapped', {
+        cause: new Error('wrapped', {
+          cause: withStatus(HttpStatus.TOO_MANY_REQUESTS),
+        }),
+      });
+
+      await expect(fail(wrapped)).rejects.toMatchObject({
+        status: HttpStatus.TOO_MANY_REQUESTS,
+        message: TranslationKeys.ERROR_AI_RATE_LIMIT,
+      });
+    });
+
+    it('should map exhausted daily quota to the daily quota message', async () => {
+      const error = new DailyQuotaExhaustedError(
+        withStatus(HttpStatus.TOO_MANY_REQUESTS, 'requests per day'),
+      );
+
+      await expect(fail(error)).rejects.toMatchObject({
+        status: HttpStatus.TOO_MANY_REQUESTS,
+        message: TranslationKeys.ERROR_AI_DAILY_QUOTA,
+      });
+    });
+
     it('should map blocked prompts to BadRequestException', async () => {
       const error = Object.assign(new Error('blocked'), {
         name: 'PromptBlockedError',
@@ -1095,6 +1141,7 @@ describe('AiService', () => {
       const error = withStatus(HttpStatus.FORBIDDEN);
       model(ModelIndex.TEXT).stream.mockRejectedValue(error);
       model(ModelIndex.TEXT_FALLBACK).stream.mockRejectedValue(error);
+      model(ModelIndex.TEXT_LAST).stream.mockRejectedValue(error);
 
       await expect(service.streamReply(baseRequest(), onEvent)).rejects.toThrow(
         new InternalServerErrorException(

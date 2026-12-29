@@ -66,6 +66,8 @@ What would you like to watch today?`,
     'Failed to parse recommendations. Please try again.',
   [TranslationKeys.ERROR_AI_RATE_LIMIT]:
     'Too many requests to the AI service. Please try again later.',
+  [TranslationKeys.ERROR_AI_DAILY_QUOTA]:
+    'The daily limit of AI requests has been reached. Please try again tomorrow.',
   [TranslationKeys.ERROR_AI_SAFETY_BLOCK]:
     'The request could not be processed due to safety restrictions. Please rephrase your message and try again.',
   [TranslationKeys.ERROR_AI_UNEXPECTED_ERROR]:

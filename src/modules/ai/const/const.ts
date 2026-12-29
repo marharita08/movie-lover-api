@@ -20,12 +20,27 @@ export const TEXT_DEADLINE_MS = 60_000;
 export const SUMMARY_DEADLINE_MS = 60_000;
 
 export enum GeminiModel {
-  FLASH = 'gemini-2.5-flash',
-  FLASH_LITE = 'gemini-2.5-flash-lite',
+  FLASH_LITE_3_5 = 'gemini-3.5-flash-lite',
+  FLASH_LITE_3_1 = 'gemini-3.1-flash-lite',
+  FLASH_3_8 = 'gemini-3.8-flash',
+  GEMMA_4_31B = 'gemma-4-31b-it',
 }
 
-export const AGENT_THINKING_BUDGET = -1;
-export const AGENT_FALLBACK_THINKING_BUDGET = 1024;
+export const AGENT_MODELS = [
+  GeminiModel.FLASH_LITE_3_5,
+  GeminiModel.FLASH_LITE_3_1,
+  GeminiModel.FLASH_3_8,
+];
+
+export const TEXT_MODELS = [
+  GeminiModel.FLASH_LITE_3_1,
+  GeminiModel.FLASH_LITE_3_5,
+  GeminiModel.GEMMA_4_31B,
+];
+
+export const AGENT_THINKING_LEVEL = 'medium';
+
+export const QUOTA_BLOCK_DEFAULT_MS = 60 * 60 * 1_000;
 
 export enum ChatIntent {
   CHAT = 'chat',
