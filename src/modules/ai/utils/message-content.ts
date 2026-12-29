@@ -25,3 +25,9 @@ export const getReplyText = (message: BaseMessage): string =>
     .filter((block) => block.thought !== true)
     .map((block) => block.text as string)
     .join('');
+
+/** Returns the Gemini finish reason carried by a streamed message chunk, if any. */
+export const getFinishReason = (message: BaseMessage): string | undefined => {
+  const { finishReason } = message.additional_kwargs;
+  return typeof finishReason === 'string' ? finishReason : undefined;
+};

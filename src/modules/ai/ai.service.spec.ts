@@ -12,6 +12,7 @@ import {
   BadRequestException,
   HttpStatus,
   InternalServerErrorException,
+  Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -37,8 +38,10 @@ import { TmdbService } from '../tmdb/tmdb.service';
 import { TranslationService } from '../translation/translation.service';
 
 import { AiService } from './ai.service';
+import * as constants from './const/const';
 import {
-  AGENT_MODELS,
+  AGENT_FLASH_MODELS,
+  AGENT_LITE_MODELS,
   AGENT_THINKING_LEVEL,
   ChatIntent,
   DEFAULT_CARD_LIMIT,
@@ -67,6 +70,8 @@ jest.mock('@langchain/google', () => ({
   })),
 }));
 
+const AGENT_MODELS = [...AGENT_FLASH_MODELS, ...AGENT_LITE_MODELS];
+
 jest.mock('langchain', () => ({
   ...jest.requireActual<object>('langchain'),
   createAgent: jest.fn(),
@@ -89,8 +94,6 @@ type AgentParams = {
 
 enum ModelIndex {
   AGENT,
-  AGENT_FALLBACK,
-  AGENT_LAST,
   TEXT,
   TEXT_FALLBACK,
   TEXT_LAST,
@@ -143,7 +146,9 @@ describe('AiService', () => {
   let themeCandidates: { findCandidates: jest.Mock };
 
   const model = (index: ModelIndex) =>
-    (ChatGoogle as unknown as jest.Mock).mock.results[index].value as FakeModel;
+    (ChatGoogle as unknown as jest.Mock).mock.results[
+      index === ModelIndex.AGENT ? 0 : index - 1 + AGENT_MODELS.length
+    ].value as FakeModel;
 
   const agentParams = () =>
     (createAgent as jest.Mock).mock.calls[0][0] as AgentParams;
@@ -307,16 +312,23 @@ describe('AiService', () => {
     agentRun(() => [new AIMessage('Nothing found')]);
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.clearAllMocks();
+    jest.restoreAllMocks();
+  });
 
   it('should create agent, text and precise models with the configured key', () => {
-    const params = (first: ModelIndex, count: number) =>
+    const params = (first: number, count: number) =>
       Array.from(
         { length: count },
-        (_, offset) => model(first + offset).params,
+        (_, offset) =>
+          (
+            (ChatGoogle as unknown as jest.Mock).mock.results[first + offset]
+              .value as FakeModel
+          ).params,
       );
 
-    expect(params(ModelIndex.AGENT, AGENT_MODELS.length)).toEqual(
+    expect(params(0, AGENT_MODELS.length)).toEqual(
       AGENT_MODELS.map((name): unknown =>
         expect.objectContaining({
           model: name,
@@ -326,34 +338,45 @@ describe('AiService', () => {
         }),
       ),
     );
-    expect(params(ModelIndex.TEXT, TEXT_MODELS.length)).toEqual(
+    expect(params(AGENT_MODELS.length, TEXT_MODELS.length)).toEqual(
       TEXT_MODELS.map((name): unknown =>
         expect.objectContaining({ model: name }),
       ),
     );
     expect(model(ModelIndex.TEXT).params).not.toHaveProperty('thinkingLevel');
-    expect(params(ModelIndex.PRECISE, TEXT_MODELS.length)).toEqual(
+    expect(
+      params(AGENT_MODELS.length + TEXT_MODELS.length, TEXT_MODELS.length),
+    ).toEqual(
       TEXT_MODELS.map((name): unknown =>
         expect.objectContaining({ model: name, temperature: 0 }),
       ),
     );
   });
 
-  it('should build agents with call limits, duplicate-call protection and model fallback', async () => {
+  it('should build agents with submit finish, call limits, duplicate-call protection and model fallback', async () => {
     await service.streamReply(baseRequest(), onEvent);
 
     const { middleware } = agentParams();
-    expect(middleware[0]).toBe('limit');
-    expect(middleware[1]).toMatchObject({ name: 'FinalStepMiddleware' });
-    expect(middleware[2]).toBe('toolLimit');
-    expect(middleware[3]).toMatchObject({
+    expect(middleware[0]).toMatchObject({ name: 'SubmitFinishMiddleware' });
+    expect(middleware[1]).toBe('limit');
+    expect(middleware[2]).toMatchObject({ name: 'FinalStepMiddleware' });
+    expect(middleware[3]).toBe('toolLimit');
+    expect(middleware[4]).toMatchObject({
       name: 'DuplicateToolCallMiddleware',
     });
-    expect(middleware[4]).toMatchObject({ name: 'ModelFallbackMiddleware' });
-    expect(middleware).toHaveLength(5);
+    expect(middleware[5]).toMatchObject({ name: 'ModelFallbackMiddleware' });
+    expect(middleware).toHaveLength(6);
     expect(
       (createAgent as jest.Mock).mock.calls[0][0] as { model: FakeModel },
     ).toMatchObject({ model: model(ModelIndex.AGENT) });
+    const { signal } = (createAgent as jest.Mock).mock.calls[0][0] as {
+      signal: AbortSignal;
+    };
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(agentStream).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ signal }),
+    );
     expect(toolCallLimitMiddleware).toHaveBeenCalledWith(
       expect.objectContaining({ exitBehavior: 'continue' }),
     );
@@ -408,6 +431,28 @@ describe('AiService', () => {
       expect(agentParams().tools.map((tool) => tool.name)).toContain(
         'submit_recommendations',
       );
+    });
+
+    it('should try the fallback precise model when the primary one sends no response in time', async () => {
+      jest.replaceProperty(constants, 'PRECISE_CALL_TIMEOUT_MS', 10);
+      routerInvoke.mockImplementation(
+        (_messages: unknown, { signal }: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) =>
+            signal.addEventListener('abort', () =>
+              reject(signal.reason as Error),
+            ),
+          ),
+      );
+      const fallbackInvoke = jest
+        .fn()
+        .mockResolvedValue(routerOutput(decision({ intent: ChatIntent.CHAT })));
+      model(ModelIndex.PRECISE_FALLBACK).withStructuredOutput.mockReturnValue({
+        invoke: fallbackInvoke,
+      });
+
+      await service.streamReply(baseRequest(), onEvent);
+
+      expect(fallbackInvoke).toHaveBeenCalledTimes(1);
     });
 
     it('should try the fallback precise model when the primary one fails', async () => {
@@ -512,7 +557,8 @@ describe('AiService', () => {
       await service.streamReply(baseRequest(), onEvent);
 
       const prompt = textPrompt();
-      expect(prompt).toContain('- Матриця — new for the user — Classic');
+      expect(prompt).toContain('- Матриця — Classic');
+      expect(prompt).not.toContain('new for the user');
       expect(prompt).not.toContain('TMDB id');
       expect(prompt).toContain('Reasoning: Looking for classics');
       expect(prompt).toContain('Called submit_recommendations(');
@@ -650,6 +696,55 @@ describe('AiService', () => {
         type: AiStreamEventType.DELTA,
         text: TranslationKeys.CHAT_RECOMMENDATIONS_DEFAULT_TEXT,
       });
+    });
+
+    it('should switch to the next text model when no chunk arrives in time', async () => {
+      jest.replaceProperty(constants, 'TEXT_FIRST_CHUNK_TIMEOUT_MS', 10);
+      submitDuringRun('submit_recommendations', [
+        { tmdbId: 603, type: MediaType.MOVIE, reason: 'Classic' },
+      ]);
+      model(ModelIndex.TEXT).stream.mockImplementation(
+        (_messages: unknown, { signal }: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) =>
+            signal.addEventListener('abort', () =>
+              reject(signal.reason as Error),
+            ),
+          ),
+      );
+      model(ModelIndex.TEXT_FALLBACK).stream.mockResolvedValue(
+        iterate([new AIMessageChunk('Fallback reply')]),
+      );
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+
+      const result = await service.streamReply(baseRequest(), onEvent);
+
+      expect(result.text).toBe('Fallback reply');
+      expect(warn).toHaveBeenCalledWith(
+        `${TEXT_MODELS[0]} sent no text within 10 ms, trying the next model`,
+      );
+    });
+
+    it('should log a finish reason other than STOP', async () => {
+      submitDuringRun('submit_recommendations', [
+        { tmdbId: 603, type: MediaType.MOVIE, reason: 'Classic' },
+      ]);
+      model(ModelIndex.TEXT).stream.mockResolvedValue(
+        iterate([
+          new AIMessageChunk('Cut'),
+          new AIMessageChunk({
+            content: '',
+            additional_kwargs: { finishReason: 'MAX_TOKENS' },
+          }),
+        ]),
+      );
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+
+      const result = await service.streamReply(baseRequest(), onEvent);
+
+      expect(result.text).toBe('Cut');
+      expect(warn).toHaveBeenCalledWith(
+        `Text from ${TEXT_MODELS[0]} ended with MAX_TOKENS after 3 chars`,
+      );
     });
   });
 

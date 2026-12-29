@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 import { MediaPerson, PersonRole } from 'src/entities';
 import { PersonService } from 'src/modules/person/person.service';
 import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+import { describeError, errorStack } from 'src/utils';
 
 import { CastMemberDto, CrewMemberDto } from '../tmdb/dto';
 
@@ -43,7 +44,10 @@ export class MediaPersonService {
         .orIgnore()
         .execute();
     } catch (error) {
-      this.logger.error(`Error saving person ${personData.id}:`, error);
+      this.logger.error(
+        `Error saving person ${personData.id}: ${describeError(error)}`,
+        errorStack(error),
+      );
     }
   }
 

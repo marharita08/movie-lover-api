@@ -12,6 +12,7 @@ import {
 import { PaginatedResponseDto } from 'src/modules/tmdb/dto';
 import { TranslationService } from 'src/modules/translation/translation.service';
 import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+import { describeError, errorStack } from 'src/utils';
 
 import { AiService } from '../ai/ai.service';
 import {
@@ -181,7 +182,10 @@ export class ChatService {
           : this.i18n.t(TranslationKeys.ERROR_AI_UNEXPECTED_ERROR);
 
       if (!(error instanceof HttpException)) {
-        this.logger.error('Failed to process chat message', error);
+        this.logger.error(
+          `Failed to process chat message: ${describeError(error)}`,
+          errorStack(error),
+        );
       }
 
       const chatMessage = isUserMessageSaved
@@ -224,7 +228,10 @@ export class ChatService {
     try {
       return await this.saveAssistantMessage(userId, text, null, true);
     } catch (error) {
-      this.logger.error('Failed to save the error message', error);
+      this.logger.error(
+        `Failed to save the error message: ${describeError(error)}`,
+        errorStack(error),
+      );
       return null;
     }
   }

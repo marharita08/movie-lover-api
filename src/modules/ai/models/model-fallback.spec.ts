@@ -35,9 +35,9 @@ describe('runWithModelFallback', () => {
   it('returns the first successful result', async () => {
     const run = jest.fn((model: string) => Promise.resolve(`${model} ok`));
 
-    await expect(runWithModelFallback(MODELS, run, quota, wait)).resolves.toBe(
-      'first ok',
-    );
+    await expect(
+      runWithModelFallback(MODELS, run, quota, { wait }),
+    ).resolves.toBe('first ok');
     expect(run).toHaveBeenCalledTimes(1);
   });
 
@@ -48,9 +48,9 @@ describe('runWithModelFallback', () => {
         : Promise.resolve(`${model} ok`),
     );
 
-    await expect(runWithModelFallback(MODELS, run, quota, wait)).resolves.toBe(
-      'second ok',
-    );
+    await expect(
+      runWithModelFallback(MODELS, run, quota, { wait }),
+    ).resolves.toBe('second ok');
     expect(run.mock.calls.filter(([model]) => model === 'first')).toHaveLength(
       RETRIES_PER_MODEL + 1,
     );
@@ -64,9 +64,9 @@ describe('runWithModelFallback', () => {
         : Promise.resolve(`${model} ok`),
     );
 
-    await expect(runWithModelFallback(MODELS, run, quota, wait)).resolves.toBe(
-      'second ok',
-    );
+    await expect(
+      runWithModelFallback(MODELS, run, quota, { wait }),
+    ).resolves.toBe('second ok');
     expect(run).toHaveBeenCalledTimes(2);
     expect(wait).not.toHaveBeenCalled();
   });
@@ -78,8 +78,8 @@ describe('runWithModelFallback', () => {
         : Promise.resolve(`${model} ok`),
     );
 
-    await runWithModelFallback(MODELS, run, quota, wait);
-    await runWithModelFallback(MODELS, run, quota, wait);
+    await runWithModelFallback(MODELS, run, quota, { wait });
+    await runWithModelFallback(MODELS, run, quota, { wait });
 
     expect(run.mock.calls.map(([model]) => model)).toEqual([
       'first',
@@ -97,9 +97,9 @@ describe('runWithModelFallback', () => {
       .mockRejectedValueOnce(dailyQuota(' Please retry in 10s.'))
       .mockResolvedValue('ok');
 
-    await runWithModelFallback(MODELS, run, quota, wait);
+    await runWithModelFallback(MODELS, run, quota, { wait });
     jest.setSystemTime(10_001);
-    await runWithModelFallback(MODELS, run, quota, wait);
+    await runWithModelFallback(MODELS, run, quota, { wait });
 
     expect(run.mock.calls.map(([model]) => model)).toEqual([
       'first',
@@ -115,7 +115,7 @@ describe('runWithModelFallback', () => {
       .mockRejectedValueOnce(dailyQuota())
       .mockResolvedValue('ok');
 
-    await runWithModelFallback(MODELS, run, quota, wait);
+    await runWithModelFallback(MODELS, run, quota, { wait });
 
     expect(quota.isBlocked('first', QUOTA_BLOCK_DEFAULT_MS - 1)).toBe(true);
     expect(quota.isBlocked('first', QUOTA_BLOCK_DEFAULT_MS)).toBe(false);
@@ -125,10 +125,10 @@ describe('runWithModelFallback', () => {
     const run = jest.fn(() => Promise.reject(dailyQuota()));
 
     await expect(
-      runWithModelFallback(MODELS, run, quota, wait),
+      runWithModelFallback(MODELS, run, quota, { wait }),
     ).rejects.toBeInstanceOf(DailyQuotaExhaustedError);
     await expect(
-      runWithModelFallback(MODELS, run, quota, wait),
+      runWithModelFallback(MODELS, run, quota, { wait }),
     ).rejects.toBeInstanceOf(DailyQuotaExhaustedError);
     expect(run).toHaveBeenCalledTimes(MODELS.length);
   });
@@ -141,8 +141,58 @@ describe('runWithModelFallback', () => {
         : Promise.reject(dailyQuota()),
     );
 
-    await expect(runWithModelFallback(MODELS, run, quota, wait)).rejects.toBe(
-      overloaded,
+    await expect(
+      runWithModelFallback(MODELS, run, quota, { wait }),
+    ).rejects.toBe(overloaded);
+  });
+
+  it('stops trying other models once the run is aborted', async () => {
+    const controller = new AbortController();
+    const run = jest.fn((model: string) => {
+      if (model === 'first') {
+        controller.abort(new Error('run cancelled'));
+      }
+      return Promise.reject(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+    });
+
+    await expect(
+      runWithModelFallback(MODELS, run, quota, {
+        wait,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow('run cancelled');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it('does not start when the run is already aborted', async () => {
+    const run = jest.fn(() => Promise.resolve('ok'));
+
+    await expect(
+      runWithModelFallback(MODELS, run, quota, {
+        wait,
+        signal: AbortSignal.abort(new Error('run cancelled')),
+      }),
+    ).rejects.toThrow('run cancelled');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('uses the retry count set on each model', async () => {
+    const models: ModelOption<string>[] = [
+      { name: 'flash', model: 'flash', retries: 1 },
+      { name: 'lite', model: 'lite' },
+    ];
+    const run = jest.fn((_model: string) =>
+      Promise.reject(withStatus(HttpStatus.SERVICE_UNAVAILABLE)),
     );
+
+    await expect(
+      runWithModelFallback(models, run, quota, { wait }),
+    ).rejects.toThrow();
+    expect(run.mock.calls.map(([model]) => model)).toEqual([
+      'flash',
+      'flash',
+      ...Array<string>(RETRIES_PER_MODEL + 1).fill('lite'),
+    ]);
   });
 });

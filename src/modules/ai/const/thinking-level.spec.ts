@@ -1,6 +1,12 @@
 import { ChatGoogle } from '@langchain/google';
 
-import { AGENT_MODELS, AGENT_THINKING_LEVEL } from './const';
+import {
+  AGENT_FLASH_MODELS,
+  AGENT_LITE_MODELS,
+  AGENT_THINKING_LEVEL,
+} from './const';
+
+const AGENT_MODELS = [...AGENT_FLASH_MODELS, ...AGENT_LITE_MODELS];
 
 jest.mock('eventsource-parser/stream', () => ({
   EventSourceParserStream: class {},

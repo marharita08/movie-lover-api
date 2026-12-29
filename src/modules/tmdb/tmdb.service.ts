@@ -17,7 +17,7 @@ import { TranslationKeys } from 'src/const/translations/keys';
 import { Language, MediaType } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
 import { TraceCalls } from 'src/tracing/trace-calls.decorator';
-import { toSnakeCase } from 'src/utils';
+import { describeError, errorStack, toSnakeCase } from 'src/utils';
 
 import {
   CastMemberDto,
@@ -126,7 +126,10 @@ export class TmdbService {
       );
       return this.tmdbResponseMapperService.mapMoviesResponse(data);
     } catch (error) {
-      this.logger.error(`Error fetching movies:`, error);
+      this.logger.error(
+        `Error fetching movies: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new InternalServerErrorException(
         axios.isAxiosError(error) && error.response?.data?.status_message
           ? error.response.data.status_message
@@ -154,7 +157,10 @@ export class TmdbService {
 
       return mapped;
     } catch (error) {
-      this.logger.error(`Error fetching movie details ${id}:`, error);
+      this.logger.error(
+        `Error fetching movie details ${id}: ${describeError(error)}`,
+        errorStack(error),
+      );
 
       if (
         axios.isAxiosError(error) &&
@@ -217,7 +223,10 @@ export class TmdbService {
 
       return null;
     } catch (error) {
-      this.logger.error(`Error finding media by IMDB ID ${imdbId}:`, error);
+      this.logger.error(
+        `Error finding media by IMDB ID ${imdbId}: ${describeError(error)}`,
+        errorStack(error),
+      );
       return null;
     }
   }
@@ -247,7 +256,10 @@ export class TmdbService {
 
       return mapped;
     } catch (error) {
-      this.logger.error(`Error getting TV show details ${tvShowId}:`, error);
+      this.logger.error(
+        `Error getting TV show details ${tvShowId}: ${describeError(error)}`,
+        errorStack(error),
+      );
 
       if (
         axios.isAxiosError(error) &&
@@ -289,7 +301,10 @@ export class TmdbService {
 
       return mapped;
     } catch (error) {
-      this.logger.error(`Error getting movie credits ${movieId}:`, error);
+      this.logger.error(
+        `Error getting movie credits ${movieId}: ${describeError(error)}`,
+        errorStack(error),
+      );
       return null;
     }
   }
@@ -316,7 +331,10 @@ export class TmdbService {
 
       return mapped;
     } catch (error) {
-      this.logger.error(`Error getting TV show credits ${tvShowId}:`, error);
+      this.logger.error(
+        `Error getting TV show credits ${tvShowId}: ${describeError(error)}`,
+        errorStack(error),
+      );
       return null;
     }
   }
@@ -343,7 +361,10 @@ export class TmdbService {
 
       return mapped;
     } catch (error) {
-      this.logger.error(`Error getting person ${personId}:`, error);
+      this.logger.error(
+        `Error getting person ${personId}: ${describeError(error)}`,
+        errorStack(error),
+      );
 
       if (
         axios.isAxiosError(error) &&
@@ -378,7 +399,10 @@ export class TmdbService {
       );
       return this.tmdbResponseMapperService.mapMultiSearch(data);
     } catch (error) {
-      this.logger.error(`Error searching for ${query.query}:`, error);
+      this.logger.error(
+        `Error searching for ${query.query}: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new InternalServerErrorException(
         axios.isAxiosError(error) && error.response?.data?.status_message
           ? error.response.data.status_message
@@ -400,7 +424,10 @@ export class TmdbService {
       );
       return this.tmdbResponseMapperService.mapMoviesResponse(data);
     } catch (error) {
-      this.logger.error(`Error searching for ${query.query}:`, error);
+      this.logger.error(
+        `Error searching for ${query.query}: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new InternalServerErrorException(
         axios.isAxiosError(error) && error.response?.data?.status_message
           ? error.response.data.status_message
@@ -423,7 +450,10 @@ export class TmdbService {
       });
       return this.tmdbResponseMapperService.mapTvShows(data);
     } catch (error) {
-      this.logger.error(`Error searching for ${query.query}:`, error);
+      this.logger.error(
+        `Error searching for ${query.query}: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new InternalServerErrorException(
         axios.isAxiosError(error) && error.response?.data?.status_message
           ? error.response.data.status_message
@@ -635,7 +665,10 @@ export class TmdbService {
       const { data } = await this.http.get<T>(path, { params });
       return data;
     } catch (error) {
-      this.logger.error(`Error requesting ${path}:`, error);
+      this.logger.error(
+        `Error requesting ${path}: ${describeError(error)}`,
+        errorStack(error),
+      );
       const statusMessage = axios.isAxiosError(error)
         ? error.response?.data?.status_message
         : undefined;

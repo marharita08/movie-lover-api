@@ -16,7 +16,7 @@ import { MediaItem, MediaType, PersonRole } from 'src/entities';
 import { MediaPersonService } from 'src/modules/media-person/media-person.service';
 import { TmdbService } from 'src/modules/tmdb/tmdb.service';
 import { TraceCalls } from 'src/tracing/trace-calls.decorator';
-import { forEachBatch } from 'src/utils';
+import { describeError, errorStack, forEachBatch } from 'src/utils';
 
 import { IMDBRow } from '../list/dto';
 
@@ -42,7 +42,10 @@ export class MediaItemService {
 
       this.logger.log('Completed daily update of active media items');
     } catch (error) {
-      this.logger.error('Error in updateActiveMedia cron job:', error);
+      this.logger.error(
+        `Error in updateActiveMedia cron job: ${describeError(error)}`,
+        errorStack(error),
+      );
     }
   }
 
@@ -76,7 +79,10 @@ export class MediaItemService {
 
       this.logger.log('Completed cleanup of orphaned media items');
     } catch (error) {
-      this.logger.error('Error in cleanupOrphanedMediaItems cron job:', error);
+      this.logger.error(
+        `Error in cleanupOrphanedMediaItems cron job: ${describeError(error)}`,
+        errorStack(error),
+      );
     }
   }
 

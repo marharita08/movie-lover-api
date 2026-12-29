@@ -1,6 +1,7 @@
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import {
   InternalServerErrorException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -279,6 +280,25 @@ describe('TmdbService', () => {
       await expect(service.getTVShowDetails(999)).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it('should log the failed request without the token', async () => {
+      const logError = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      cacheManager.get.mockResolvedValue(null);
+      axiosMock.onGet('/tv/999').reply(404, { status_message: 'Not found' });
+
+      await expect(service.getTVShowDetails(999)).rejects.toThrow(
+        NotFoundException,
+      );
+
+      expect(logError).toHaveBeenCalledWith(
+        'Error getting TV show details 999: GET /tv/999 → 404: Not found',
+        expect.any(String),
+      );
+      expect(JSON.stringify(logError.mock.calls)).not.toContain('test_token');
+      logError.mockRestore();
     });
 
     it('should throw InternalServerErrorException on other errors', async () => {

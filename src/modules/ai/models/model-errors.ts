@@ -138,3 +138,12 @@ export const getQuotaResetDelayMs = (error: unknown): number | undefined => {
   }
   return undefined;
 };
+
+/** Thrown when a model sends no response within the per-call time limit. */
+export class ModelCallTimeoutError extends Error {
+  override readonly name = 'TimeoutError';
+
+  constructor(modelName: string, timeoutMs: number) {
+    super(`${modelName} sent no response within ${timeoutMs} ms`);
+  }
+}

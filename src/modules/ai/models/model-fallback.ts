@@ -19,6 +19,8 @@ import { ModelQuotaTracker } from './model-quota-tracker';
 export interface ModelOption<M> {
   name: string;
   model: M;
+  /** Retries after a retryable error; defaults to RETRIES_PER_MODEL. */
+  retries?: number;
 }
 
 const logger = new Logger('ModelFallback');
@@ -35,32 +37,39 @@ export const waitBeforeRetry = (attempt: number): Promise<void> => {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
 };
 
+export interface ModelFallbackOptions {
+  signal?: AbortSignal;
+  wait?: (attempt: number) => Promise<void>;
+}
+
 /**
  * Runs `run` on each model in order until one succeeds, retrying retryable errors.
  *
  * @param models Models to try, in order.
- * @param run Call to make with a model.
+ * @param run Call to make with a model and its name.
  * @param quota Shared record of models whose daily quota is exhausted; such models are skipped.
- * @param wait Delay before a retry.
+ * @param options Abort signal that stops further attempts, and the delay before a retry.
  */
 export const runWithModelFallback = async <M, T>(
   models: ModelOption<M>[],
-  run: (model: M) => Promise<T>,
+  run: (model: M, name: string) => Promise<T>,
   quota: ModelQuotaTracker,
-  wait: (attempt: number) => Promise<void> = waitBeforeRetry,
+  { signal, wait = waitBeforeRetry }: ModelFallbackOptions = {},
 ): Promise<T> => {
   let lastError: unknown;
   let lastQuotaError: unknown;
 
-  for (const { name, model } of models) {
+  for (const { name, model, retries = RETRIES_PER_MODEL } of models) {
     if (quota.isBlocked(name)) {
       continue;
     }
 
-    for (let attempt = 0; attempt <= RETRIES_PER_MODEL; attempt++) {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      signal?.throwIfAborted();
       try {
-        return await run(model);
+        return await run(model, name);
       } catch (error) {
+        signal?.throwIfAborted();
         if (isDailyQuotaError(error)) {
           const delayMs = getQuotaResetDelayMs(error) ?? QUOTA_BLOCK_DEFAULT_MS;
           quota.block(name, delayMs);
@@ -71,7 +80,7 @@ export const runWithModelFallback = async <M, T>(
           break;
         }
         lastError = error;
-        if (!isRetryableError(error) || attempt === RETRIES_PER_MODEL) {
+        if (!isRetryableError(error) || attempt === retries) {
           break;
         }
         await wait(attempt);

@@ -12,7 +12,12 @@ import { jwtConfig } from 'src/config/jwt.config';
 import { TranslationKeys } from 'src/const/translations/keys';
 import { Session } from 'src/entities';
 import { TranslationService } from 'src/modules/translation/translation.service';
-import { hashToken, isTokenHashMatch } from 'src/utils';
+import {
+  describeError,
+  errorStack,
+  hashToken,
+  isTokenHashMatch,
+} from 'src/utils';
 
 import { JwtPayloadDto } from '../dto/jwt-payload.dto';
 
@@ -72,7 +77,10 @@ export class TokenService {
 
       return session;
     } catch (error) {
-      this.logger.error('Error verifying access token', error);
+      this.logger.error(
+        `Error verifying access token: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new UnauthorizedException(this.invalidTokenMessage);
     }
   }
@@ -100,7 +108,10 @@ export class TokenService {
 
       return session;
     } catch (error) {
-      this.logger.error('Error verifying refresh token', error);
+      this.logger.error(
+        `Error verifying refresh token: ${describeError(error)}`,
+        errorStack(error),
+      );
       throw new UnauthorizedException(this.invalidTokenMessage);
     }
   }

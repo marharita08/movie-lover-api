@@ -25,6 +25,7 @@ import {
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import {
+  type AnyAgentMiddleware,
   createAgent,
   modelCallLimitMiddleware,
   toolCallLimitMiddleware,
@@ -41,6 +42,7 @@ import {
 } from 'src/entities';
 import { TraceCalls } from 'src/tracing/trace-calls.decorator';
 import { isTraceEnabled } from 'src/tracing/trace-log';
+import { describeError, errorStack } from 'src/utils';
 
 import { LibraryToolsService } from '../list/library-tools.service';
 import { TmdbService } from '../tmdb/tmdb.service';
@@ -48,22 +50,27 @@ import { TranslationService } from '../translation/translation.service';
 import { MAX_PREFERENCE_LENGTH } from '../user-preference/const/user-preference-limits';
 
 import {
+  AGENT_CALL_TIMEOUT_MS,
   AGENT_DEADLINE_MS,
+  AGENT_FINAL_STEP_AFTER_MS,
+  AGENT_FLASH_MODELS,
+  AGENT_LITE_MODELS,
   AGENT_MODEL_CALL_LIMIT,
-  AGENT_MODELS,
   AGENT_RECURSION_LIMIT,
   AGENT_THINKING_LEVEL,
   AGENT_TOOL_CALL_LIMIT,
   CHAT_AGENT_MODEL_CALL_LIMIT,
   ChatIntent,
+  COMPLETE_FINISH_REASON,
+  FLASH_RETRIES,
   MAX_LIST_NAME_LENGTH,
+  PRECISE_CALL_TIMEOUT_MS,
   ROUTER_HISTORY_MESSAGES,
-  SUMMARY_DEADLINE_MS,
   SUMMARY_MAX_WORDS,
   TASTE_DATA_LIMITS,
-  TASTE_PROFILE_DEADLINE_MS,
   TASTE_PROFILE_MAX_WORDS,
   TEXT_DEADLINE_MS,
+  TEXT_FIRST_CHUNK_TIMEOUT_MS,
   TEXT_MODELS,
   THEME_MIN_TITLES,
 } from './const/const';
@@ -79,6 +86,7 @@ import {
   routerDecisionSchema,
 } from './dto/router-decision.dto';
 import { TasteProfileSourceDto } from './dto/taste-profile-source.dto';
+import { FlashRotation } from './models/flash-rotation';
 import { getStatusCode, isDailyQuotaError } from './models/model-errors';
 import { ModelOption, runWithModelFallback } from './models/model-fallback';
 import { createModelFallbackMiddleware } from './models/model-fallback.middleware';
@@ -122,13 +130,18 @@ import { CardSource, MediaCardCollector } from './tools/media-card-collector';
 import { PreferenceAgentToolsService } from './tools/preference-agent-tools.service';
 import { PreferenceRefs } from './tools/preference-refs';
 import { SeenMediaTracker } from './tools/seen-media-tracker';
+import { createSubmitFinishMiddleware } from './tools/submit-finish.middleware';
 import { ThemeCandidatesService } from './tools/theme-candidates.service';
 import { TmdbAgentToolsService } from './tools/tmdb-agent-tools.service';
 import { TraceCallbackHandler } from './tracing/trace-callback.handler';
 import { resolveCardLimit } from './utils/card-limit';
 import { formatAssistantMessage } from './utils/chat-history';
 import { toMediaKey } from './utils/media-key';
-import { getReplyText, getThoughtText } from './utils/message-content';
+import {
+  getFinishReason,
+  getReplyText,
+  getThoughtText,
+} from './utils/message-content';
 import { formatTasteDigest } from './utils/taste-digest';
 import { fillTemplate } from './utils/template';
 import { normalizeTheme } from './utils/theme';
@@ -228,7 +241,9 @@ interface AgentRun {
 export class AiService {
   private readonly logger = new Logger(AiService.name);
   private readonly quota = new ModelQuotaTracker();
-  private readonly agentModels: ModelOption<ChatGoogle>[];
+  private readonly agentFlash: FlashRotation<ChatGoogle>;
+  private readonly agentFlashModels: ModelOption<ChatGoogle>[];
+  private readonly agentLiteModels: ModelOption<ChatGoogle>[];
   private readonly textModels: ModelOption<ChatGoogle>[];
   private readonly preciseModels: ModelOption<ChatGoogle>[];
 
@@ -243,7 +258,14 @@ export class AiService {
     private readonly libraryToolsService: LibraryToolsService,
     private readonly tmdbService: TmdbService,
   ) {
-    this.agentModels = AGENT_MODELS.map((name) =>
+    this.agentFlashModels = AGENT_FLASH_MODELS.map((name) =>
+      this.createModel(name, {
+        thinkingLevel: AGENT_THINKING_LEVEL,
+        retries: FLASH_RETRIES,
+      }),
+    );
+    this.agentFlash = new FlashRotation(this.agentFlashModels);
+    this.agentLiteModels = AGENT_LITE_MODELS.map((name) =>
       this.createModel(name, { thinkingLevel: AGENT_THINKING_LEVEL }),
     );
     this.textModels = TEXT_MODELS.map((name) => this.createModel(name));
@@ -299,7 +321,7 @@ export class AiService {
       this.preciseModels,
       async (model) => {
         const response = await model.invoke([new HumanMessage(prompt)], {
-          signal: AbortSignal.timeout(SUMMARY_DEADLINE_MS),
+          signal: AbortSignal.timeout(PRECISE_CALL_TIMEOUT_MS),
           ...traceConfig('SUMMARY_PROMPT'),
         });
         return getReplyText(response).trim();
@@ -324,7 +346,7 @@ export class AiService {
       this.preciseModels,
       async (model) => {
         const response = await model.invoke([new HumanMessage(prompt)], {
-          signal: AbortSignal.timeout(TASTE_PROFILE_DEADLINE_MS),
+          signal: AbortSignal.timeout(PRECISE_CALL_TIMEOUT_MS),
           ...traceConfig('TASTE_PROFILE_PROMPT'),
         });
         return getReplyText(response).trim();
@@ -446,14 +468,16 @@ export class AiService {
           model
             .withStructuredOutput(routerDecisionSchema, { name: 'route' })
             .invoke(messages, {
-              signal: AbortSignal.timeout(TEXT_DEADLINE_MS),
+              signal: AbortSignal.timeout(PRECISE_CALL_TIMEOUT_MS),
               metadata: { prompt: 'ROUTER_PROMPT' },
             }),
       );
       const parsed = routerDecisionSchema.parse(decision);
       return { decision: { ...parsed, theme: normalizeTheme(parsed.theme) } };
     } catch (error) {
-      this.logger.warn('Router failed, falling back to recommendations', error);
+      this.logger.warn(
+        `Router failed, falling back to recommendations: ${describeError(error)}`,
+      );
       return { decision: DEFAULT_DECISION };
     }
   }
@@ -468,11 +492,13 @@ export class AiService {
         .filter((tool) => CHAT_TOOL_NAMES.has(tool.name)),
       ...this.createPreferenceTools(context),
     ];
+    const signal = AbortSignal.timeout(AGENT_DEADLINE_MS);
     const agent = this.createResearchAgent(
       tools,
       fillTemplate(CHAT_AGENT_PROMPT, context.sharedValues),
       CHAT_AGENT_MODEL_CALL_LIMIT,
       new Set(),
+      signal,
     );
 
     const { trace, error } = await this.runAgent(
@@ -480,6 +506,7 @@ export class AiService {
       context,
       emit,
       'CHAT_AGENT_PROMPT',
+      signal,
     );
 
     if (error) {
@@ -547,11 +574,13 @@ export class AiService {
         ...values,
       },
     );
+    const signal = AbortSignal.timeout(AGENT_DEADLINE_MS);
     const agent = this.createResearchAgent(
       tools,
       prompt,
       AGENT_MODEL_CALL_LIMIT,
       new Set([collector.toolName]),
+      signal,
       { toolName: collector.toolName, force: !isLibrary },
     );
 
@@ -560,6 +589,7 @@ export class AiService {
       context,
       emit,
       isLibrary ? 'LIBRARY_AGENT_PROMPT' : 'RECOMMEND_AGENT_PROMPT',
+      signal,
     );
     const cards = collector.cards;
 
@@ -637,8 +667,8 @@ export class AiService {
     let textError: unknown;
 
     try {
-      text = await this.withModelFallback(this.textModels, (model) =>
-        this.streamText(model, messages, emitDelta),
+      text = await this.withModelFallback(this.textModels, (model, name) =>
+        this.streamText(model, name, messages, emitDelta),
       );
     } catch (error) {
       textError = error;
@@ -674,18 +704,36 @@ export class AiService {
 
   private async streamText(
     model: ChatGoogle,
+    name: string,
     messages: BaseMessage[],
     emitDelta: (text: string) => void,
   ): Promise<string> {
     let text = '';
+    let finishReason: string | undefined;
+    const firstChunk = new AbortController();
+    const firstChunkTimer = setTimeout(
+      () =>
+        firstChunk.abort(
+          new DOMException(
+            `No text within ${TEXT_FIRST_CHUNK_TIMEOUT_MS} ms`,
+            'TimeoutError',
+          ),
+        ),
+      TEXT_FIRST_CHUNK_TIMEOUT_MS,
+    );
 
     try {
       const stream = await model.stream(messages, {
-        signal: AbortSignal.timeout(TEXT_DEADLINE_MS),
+        signal: AbortSignal.any([
+          AbortSignal.timeout(TEXT_DEADLINE_MS),
+          firstChunk.signal,
+        ]),
         metadata: { prompt: 'TEXT_PROMPT' },
       });
 
       for await (const chunk of stream) {
+        clearTimeout(firstChunkTimer);
+        finishReason = getFinishReason(chunk) ?? finishReason;
         const delta = getReplyText(chunk);
         if (delta) {
           text += delta;
@@ -693,12 +741,25 @@ export class AiService {
         }
       }
     } catch (error) {
+      if (firstChunk.signal.aborted) {
+        this.logger.warn(
+          `${name} sent no text within ${TEXT_FIRST_CHUNK_TIMEOUT_MS} ms, trying the next model`,
+        );
+      }
       if (!text) {
         throw error;
       }
       this.logger.warn(
         'Text stream interrupted, keeping the partial reply',
         error,
+      );
+    } finally {
+      clearTimeout(firstChunkTimer);
+    }
+
+    if (finishReason && finishReason !== COMPLETE_FINISH_REASON) {
+      this.logger.warn(
+        `Text from ${name} ended with ${finishReason} after ${text.length} chars`,
       );
     }
 
@@ -717,27 +778,44 @@ export class AiService {
     systemPrompt: string,
     modelCallLimit: number,
     uncachedTools: ReadonlySet<string>,
-    finalStep?: Omit<FinalStepOptions, 'step'>,
+    signal: AbortSignal,
+    finalStep?: Omit<FinalStepOptions, 'step' | 'finalAfterMs'>,
   ): ResearchAgent {
+    const middleware: AnyAgentMiddleware[] = [
+      ...(finalStep ? [createSubmitFinishMiddleware(finalStep.toolName)] : []),
+      modelCallLimitMiddleware({
+        runLimit: modelCallLimit,
+        exitBehavior: 'error',
+      }),
+      ...(finalStep
+        ? [
+            createFinalStepMiddleware({
+              ...finalStep,
+              step: modelCallLimit,
+              finalAfterMs: AGENT_FINAL_STEP_AFTER_MS,
+            }),
+          ]
+        : []),
+      toolCallLimitMiddleware({
+        runLimit: AGENT_TOOL_CALL_LIMIT,
+        exitBehavior: 'continue',
+      }),
+      createDuplicateToolCallMiddleware(uncachedTools),
+      createModelFallbackMiddleware({
+        flash: this.agentFlash,
+        lite: this.agentLiteModels,
+        quota: this.quota,
+        callTimeoutMs: AGENT_CALL_TIMEOUT_MS,
+        signal,
+      }),
+    ];
+
     return createAgent({
-      model: this.agentModels[0].model,
+      model: this.agentFlashModels[0].model,
       tools,
       systemPrompt,
-      middleware: [
-        modelCallLimitMiddleware({
-          runLimit: modelCallLimit,
-          exitBehavior: 'error',
-        }),
-        ...(finalStep
-          ? [createFinalStepMiddleware({ ...finalStep, step: modelCallLimit })]
-          : []),
-        toolCallLimitMiddleware({
-          runLimit: AGENT_TOOL_CALL_LIMIT,
-          exitBehavior: 'continue',
-        }),
-        createDuplicateToolCallMiddleware(uncachedTools),
-        createModelFallbackMiddleware(this.agentModels, this.quota),
-      ],
+      middleware,
+      signal,
     }) as unknown as ResearchAgent;
   }
 
@@ -746,6 +824,7 @@ export class AiService {
     context: TurnContext,
     emit: Emit,
     promptName: string,
+    signal: AbortSignal,
   ): Promise<AgentRun> {
     const inputCount = context.history.length;
     let messages: BaseMessage[] = context.history;
@@ -757,7 +836,7 @@ export class AiService {
           { messages: context.history },
           {
             streamMode: 'values',
-            signal: AbortSignal.timeout(AGENT_DEADLINE_MS),
+            signal,
             recursionLimit: AGENT_RECURSION_LIMIT,
           },
         );
@@ -783,14 +862,18 @@ export class AiService {
 
   private async withModelFallback<T>(
     models: ModelOption<ChatGoogle>[],
-    run: (model: ChatGoogle) => Promise<T>,
+    run: (model: ChatGoogle, name: string) => Promise<T>,
   ): Promise<T> {
     return runWithModelFallback(models, run, this.quota);
   }
 
   private createModel(
     name: string,
-    options: { temperature?: number; thinkingLevel?: string } = {},
+    options: {
+      temperature?: number;
+      thinkingLevel?: string;
+      retries?: number;
+    } = {},
   ): ModelOption<ChatGoogle> {
     const model = new ChatGoogle({
       model: name,
@@ -803,7 +886,7 @@ export class AiService {
         ? { thinkingLevel: options.thinkingLevel }
         : {}),
     });
-    return { name, model };
+    return { name, model, retries: options.retries };
   }
 
   private async findLibraryKeys(
@@ -857,8 +940,7 @@ export class AiService {
     return items
       .map((item) =>
         [
-          `- ${item.title}`,
-          item.inLibrary ? "already in the user's lists" : 'new for the user',
+          `- ${item.title}${item.inLibrary ? " (already in the user's lists)" : ''}`,
           item.reason,
         ]
           .filter(Boolean)
@@ -943,7 +1025,10 @@ export class AiService {
       );
     }
 
-    this.logger.error('Unexpected agent error', error);
+    this.logger.error(
+      `Unexpected agent error: ${describeError(error)}`,
+      errorStack(error),
+    );
     return new InternalServerErrorException(
       this.i18n.t(TranslationKeys.ERROR_AI_UNEXPECTED_ERROR),
     );

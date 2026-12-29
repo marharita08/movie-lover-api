@@ -6,6 +6,7 @@ import { Repository } from 'typeorm';
 import { CLEANUP_SAFETY_BUFFER_MS } from 'src/const/cleanup-safety-buffer';
 import { Person } from 'src/entities';
 import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+import { describeError, errorStack } from 'src/utils';
 
 import { GetOrCreatePersonDto } from './dto/get-or-create-person.dto';
 
@@ -49,7 +50,10 @@ export class PersonService {
 
       this.logger.log('Completed cleanup of orphaned people');
     } catch (error) {
-      this.logger.error('Error in cleanupOrphanedPeople cron job:', error);
+      this.logger.error(
+        `Error in cleanupOrphanedPeople cron job: ${describeError(error)}`,
+        errorStack(error),
+      );
     }
   }
 

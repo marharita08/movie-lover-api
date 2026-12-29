@@ -6,6 +6,7 @@ import { FindOptionsWhere, Raw, Repository } from 'typeorm';
 
 import { ChatMessage, ChatSummary } from 'src/entities';
 import { TraceCalls } from 'src/tracing/trace-calls.decorator';
+import { describeError, errorStack } from 'src/utils';
 
 import { AiService } from '../ai/ai.service';
 import {
@@ -71,7 +72,10 @@ export class ChatSummaryService {
         { jobId: toChatSummaryJobId(userId) },
       );
     } catch (error) {
-      this.logger.error(`Failed to queue summary update for ${userId}`, error);
+      this.logger.error(
+        `Failed to queue summary update for ${userId}: ${describeError(error)}`,
+        errorStack(error),
+      );
     }
   }
 
