@@ -558,6 +558,8 @@ describe('AiService', () => {
 
       const prompt = textPrompt();
       expect(prompt).toContain('- Матриця — Classic');
+      expect(prompt).toContain('<cards>\n- Матриця — Classic\n</cards>');
+      expect(prompt).not.toContain('CARDS:');
       expect(prompt).not.toContain('new for the user');
       expect(prompt).not.toContain('TMDB id');
       expect(prompt).toContain('Reasoning: Looking for classics');
