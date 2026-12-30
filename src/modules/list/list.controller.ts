@@ -6,6 +6,7 @@ import {
   Param,
   ParseFilePipe,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UploadedFile,
@@ -34,6 +35,7 @@ import {
   ListsPageResponseDto,
   PersonStatsResponseDto,
   UpcomingTvShowsResponseDto,
+  UpdateListDto,
 } from './dto';
 import { ListService } from './list.service';
 import { ListAnalyticsService } from './list-analytics.service';
@@ -96,6 +98,38 @@ export class ListController {
     @GetUser('id') userId: string,
   ): Promise<ListResponseDto> {
     return this.listService.findOne(id, userId);
+  }
+
+  /** Renames one of the user's lists and/or queues merging an IMDb CSV export into it. */
+  @Patch(':id')
+  @ApiConsumes('multipart/form-data', 'application/json')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        file: { type: 'string', format: 'binary' },
+      },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_UPLOAD_FILE_SIZE_BYTES },
+    }),
+  )
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateListDto,
+    @UploadedFile(
+      new ParseFilePipe({
+        fileIsRequired: false,
+        validators: [new CsvFileValidator()],
+      }),
+    )
+    file: Express.Multer.File | undefined,
+    @GetUser('id') userId: string,
+  ): Promise<ListResponseDto> {
+    return this.listService.update(id, dto, file, userId);
   }
 
   /** Deletes one of the user's lists. */

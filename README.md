@@ -14,6 +14,7 @@ Backend service for the Movie Lover application — a platform for analyzing you
 - **IMDB List Import**
   - CSV file upload and parsing
   - Background processing of imported data
+  - List renaming and re-import that syncs titles, ratings and order with the new file
   - Enrichment with detailed metadata from TMDB API
 
 - **AI Chat**
