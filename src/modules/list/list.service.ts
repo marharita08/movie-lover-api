@@ -9,7 +9,7 @@ import {
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
-import { ILike, MoreThan, Repository } from 'typeorm';
+import { ILike, In, MoreThan, Not, Repository } from 'typeorm';
 
 import { TranslationKeys } from 'src/const/translations/keys';
 import { List, ListMediaItem, ListStatus } from 'src/entities';
@@ -28,7 +28,13 @@ import {
 } from '../profile/const/taste-profile-queue';
 import { UserDto } from '../user/dto';
 
-import { CreateListDto, GetListsQueryDto, IMDBRow, ListSummary } from './dto';
+import {
+  CreateListDto,
+  GetListsQueryDto,
+  IMDBRow,
+  ListSummary,
+  UpdateListDto,
+} from './dto';
 import {
   LIST_PROCESSING_JOB,
   LIST_PROCESSING_JOB_LOST_ERROR,
@@ -130,13 +136,7 @@ export class ListService implements OnApplicationBootstrap {
     file: Express.Multer.File,
     user: UserDto,
   ): Promise<List> {
-    const rows = await this.csvParserService.parseAndValidate(
-      file.buffer.toString('utf-8'),
-      IMDBRow,
-    );
-    const mediaRows = rows.filter(
-      (row) => !row['Title Type']?.includes('Episode'),
-    );
+    const mediaRows = await this.parseMediaRows(file);
 
     const list = this.listRepository.create({
       name: dto.name,
@@ -206,6 +206,34 @@ export class ListService implements OnApplicationBootstrap {
     return list;
   }
 
+  /** Renames the list and/or queues syncing its items with the rows of `file`. */
+  async update(
+    id: string,
+    dto: UpdateListDto,
+    file: Express.Multer.File | undefined,
+    userId: string,
+  ): Promise<List> {
+    if (dto.name === undefined && !file) {
+      throw new BadRequestException(
+        this.i18n.t(TranslationKeys.ERROR_LIST_UPDATE_EMPTY),
+      );
+    }
+
+    const list = await this.findOne(id, userId);
+
+    if (file) {
+      await this.startSync(list, file, dto.name);
+    } else {
+      await this.listRepository.update(id, { name: dto.name });
+
+      if (list.status === ListStatus.COMPLETED) {
+        await this.scheduleTasteProfileUpdate(userId);
+      }
+    }
+
+    return this.findOne(id, userId);
+  }
+
   async delete(id: string, userId: string): Promise<void> {
     const list = await this.findOne(id, userId);
     await this.listRepository.delete(list.id);
@@ -215,6 +243,7 @@ export class ListService implements OnApplicationBootstrap {
     }
   }
 
+  /** Makes the list items match the rows: adds, updates and removes titles, keeping the row order. */
   async processList(listId: string, mediaRows: IMDBRow[]): Promise<void> {
     const list = await this.listRepository.findOne({ where: { id: listId } });
 
@@ -223,15 +252,29 @@ export class ListService implements OnApplicationBootstrap {
       return;
     }
 
-    await this.listMediaItemsRepository.delete({ listId });
+    const existingItems = await this.listMediaItemsRepository.find({
+      select: {
+        id: true,
+        mediaItem: { id: true, imdbId: true },
+      },
+      where: { listId },
+      relations: { mediaItem: true },
+    });
+    const existingIds = new Map(
+      existingItems.map((item) => [item.mediaItem.imdbId, item.id]),
+    );
 
     const BATCH_SIZE = 10;
     for (let i = 0; i < mediaRows.length; i += BATCH_SIZE) {
       const batch = mediaRows.slice(i, i + BATCH_SIZE);
       await Promise.all(
-        batch.map((row, index) =>
-          this.listMediaItemService.add(listId, row, i + index),
-        ),
+        batch.map((row, index) => {
+          const existingId = existingIds.get(row.Const);
+
+          return existingId
+            ? this.listMediaItemService.update(existingId, row, i + index)
+            : this.listMediaItemService.add(listId, row, i + index);
+        }),
       );
 
       this.logger.log(
@@ -239,8 +282,18 @@ export class ListService implements OnApplicationBootstrap {
       );
     }
 
+    const fileIds = new Set(mediaRows.map((row) => row.Const));
+    const removedItemIds = existingItems
+      .filter((item) => !fileIds.has(item.mediaItem.imdbId))
+      .map((item) => item.id);
+
+    if (removedItemIds.length > 0) {
+      await this.listMediaItemsRepository.delete({ id: In(removedItemIds) });
+    }
+
     await this.listRepository.update(listId, {
       status: ListStatus.COMPLETED,
+      totalItems: await this.listMediaItemsRepository.countBy({ listId }),
     });
 
     this.logger.log(`List ${listId} processing completed`);
@@ -248,13 +301,82 @@ export class ListService implements OnApplicationBootstrap {
     await this.scheduleTasteProfileUpdate(list.userId);
   }
 
+  /** Stores the error and marks the list as failed, or as completed when it already has items. */
   async markProcessingFailed(listId: string, errorMessage: string) {
     this.logger.error(`List ${listId} processing failed: ${errorMessage}`);
 
+    const itemCount = await this.listMediaItemsRepository.countBy({ listId });
+
+    if (itemCount === 0) {
+      await this.listRepository.update(listId, {
+        status: ListStatus.FAILED,
+        errorMessage,
+      });
+      return;
+    }
+
     await this.listRepository.update(listId, {
-      status: ListStatus.FAILED,
+      status: ListStatus.COMPLETED,
+      totalItems: itemCount,
       errorMessage,
     });
+
+    const list = await this.listRepository.findOne({ where: { id: listId } });
+
+    if (list) {
+      await this.scheduleTasteProfileUpdate(list.userId);
+    }
+  }
+
+  /** Parses the file into rows without episodes, rejecting a file that has no other titles. */
+  private async parseMediaRows(file: Express.Multer.File): Promise<IMDBRow[]> {
+    const rows = await this.csvParserService.parseAndValidate(
+      file.buffer.toString('utf-8'),
+      IMDBRow,
+    );
+
+    const mediaRows = rows.filter(
+      (row) => !row['Title Type']?.includes('Episode'),
+    );
+
+    if (mediaRows.length === 0) {
+      throw new BadRequestException(
+        this.i18n.t(TranslationKeys.ERROR_LIST_FILE_NO_TITLES),
+      );
+    }
+
+    return mediaRows;
+  }
+
+  /** Switches the list to processing and queues the file rows, restoring the list if queueing fails. */
+  private async startSync(
+    list: List,
+    file: Express.Multer.File,
+    name: string = list.name,
+  ): Promise<void> {
+    const mediaRows = await this.parseMediaRows(file);
+
+    const { affected } = await this.listRepository.update(
+      { id: list.id, status: Not(ListStatus.PROCESSING) },
+      { name, status: ListStatus.PROCESSING, errorMessage: null },
+    );
+
+    if (!affected) {
+      throw new BadRequestException(
+        this.i18n.t(TranslationKeys.ERROR_LIST_STILL_PROCESSING),
+      );
+    }
+
+    try {
+      await this.enqueueProcessing(list.id, mediaRows);
+    } catch (error) {
+      await this.listRepository.update(list.id, {
+        name: list.name,
+        status: list.status,
+        errorMessage: list.errorMessage,
+      });
+      throw error;
+    }
   }
 
   private async enqueueProcessing(

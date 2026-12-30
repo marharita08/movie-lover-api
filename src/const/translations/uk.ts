@@ -36,6 +36,10 @@ export const uk: Record<TranslationKeys, string> = {
   [TranslationKeys.ERROR_LIST_NOT_FOUND]: 'Список з ID {id} не знайдено',
   [TranslationKeys.ERROR_PREFERENCE_NOT_FOUND]:
     'Вподобання з ID {id} не знайдено',
+  [TranslationKeys.ERROR_LIST_UPDATE_EMPTY]:
+    'Вкажіть нову назву списку або CSV файл',
+  [TranslationKeys.ERROR_LIST_FILE_NO_TITLES]:
+    'У файлі немає фільмів або серіалів',
   [TranslationKeys.ERROR_LIST_STILL_PROCESSING]:
     'Список ще обробляється. Будь ласка, спробуйте пізніше.',
   [TranslationKeys.ERROR_LIST_PROCESSING_FAILED]:

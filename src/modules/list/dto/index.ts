@@ -12,3 +12,4 @@ export * from './library-theme.dto';
 export * from './list-response.dto';
 export * from './list-summary.dto';
 export * from './query-library.dto';
+export * from './update-list.dto';

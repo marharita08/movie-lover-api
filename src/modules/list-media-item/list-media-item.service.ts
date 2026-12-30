@@ -27,8 +27,7 @@ export class ListMediaItemService {
       const listMediaItem = this.listMediaItemRepository.create({
         listId,
         mediaItemId: mediaItem.id,
-        userRating: row['Your Rating'] ? parseInt(row['Your Rating']) : null,
-        dateRated: row['Date Rated'] ? new Date(row['Date Rated']) : null,
+        ...this.parseRating(row),
         position,
       });
 
@@ -39,5 +38,22 @@ export class ListMediaItemService {
         errorStack(error),
       );
     }
+  }
+
+  /** Overwrites the rating, its date and the position, clearing the values absent from `row`. */
+  async update(id: string, row: IMDBRow, position: number): Promise<void> {
+    await this.listMediaItemRepository.update(id, {
+      ...this.parseRating(row),
+      position,
+    });
+  }
+
+  private parseRating(
+    row: IMDBRow,
+  ): Pick<ListMediaItem, 'userRating' | 'dateRated'> {
+    return {
+      userRating: row['Your Rating'] ? parseInt(row['Your Rating']) : null,
+      dateRated: row['Date Rated'] ? new Date(row['Date Rated']) : null,
+    };
   }
 }

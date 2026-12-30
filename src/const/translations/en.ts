@@ -37,6 +37,10 @@ What would you like to watch today?`,
   [TranslationKeys.ERROR_LIST_NOT_FOUND]: 'List with ID {id} not found',
   [TranslationKeys.ERROR_PREFERENCE_NOT_FOUND]:
     'Preference with ID {id} not found',
+  [TranslationKeys.ERROR_LIST_UPDATE_EMPTY]:
+    'Provide a new list name or a CSV file',
+  [TranslationKeys.ERROR_LIST_FILE_NO_TITLES]:
+    'The file contains no movies or TV shows',
   [TranslationKeys.ERROR_LIST_STILL_PROCESSING]:
     'List is still processing. Please try again later.',
   [TranslationKeys.ERROR_LIST_PROCESSING_FAILED]:

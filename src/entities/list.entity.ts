@@ -28,8 +28,8 @@ export class List extends BaseEntity {
   })
   status: ListStatus;
 
-  @Column({ nullable: true })
-  errorMessage: string;
+  @Column({ type: 'varchar', nullable: true })
+  errorMessage: string | null;
 
   @ManyToOne(() => User, (user) => user.lists, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'userId' })

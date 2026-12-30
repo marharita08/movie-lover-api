@@ -6,7 +6,7 @@ export class ListResponseDto {
   userId: string;
   totalItems: number;
   status: ListStatus;
-  /** Reason the import failed, set only when `status` is `failed`. */
+  /** Reason the last import failed, set for `failed` lists and for `completed` lists with partially imported data. */
   errorMessage: string | null;
   createdAt: Date;
   updatedAt: Date;
